@@ -1,0 +1,70 @@
+name: Sync SF 311 Snapshots
+
+on:
+  schedule:
+    # Hourly freshness sync (latest 72 hours)
+    - cron: "0 * * * *"
+    # Daily historical rollup (~10:30 AM PT / 17:30 UTC after DataSF's morning refresh)
+    - cron: "30 17 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Snapshot sync mode"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - 72h
+          - 30d
+          - all
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-sf-311-data
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Determine sync mode
+        id: mode
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "sync_mode=${{ github.event.inputs.mode }}" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event.schedule }}" = "30 17 * * *" ]; then
+            echo "sync_mode=all" >> "$GITHUB_OUTPUT"
+          else
+            echo "sync_mode=72h" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run ingestion unit tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Sync SF 311 data from DataSF
+        env:
+          SOCRATA_APP_TOKEN: ${{ secrets.SOCRATA_APP_TOKEN }}
+        run: python3 scripts/ingest_311.py --mode "${{ steps.mode.outputs.sync_mode }}"
+
+      - name: Commit updated JSON snapshots
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/data/latest-72h.json public/data/rolling-30d.json public/data/meta.json || true
+          if git diff --cached --quiet; then
+            echo "No snapshot changes to commit."
+            exit 0
+          fi
+          git commit -m "chore(data): sync SF 311 ${{ steps.mode.outputs.sync_mode }} snapshot [skip ci]"
+          git push

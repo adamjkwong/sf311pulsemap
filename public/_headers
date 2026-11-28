@@ -1,0 +1,13 @@
+# Cloudflare Pages response headers for static export
+
+/data/meta.json
+  Cache-Control: public, max-age=120, stale-while-revalidate=300
+
+/data/latest-72h.json
+  Cache-Control: public, max-age=300, stale-while-revalidate=600
+
+/data/rolling-30d.json
+  Cache-Control: public, max-age=1800, stale-while-revalidate=3600
+
+/_next/static/*
+  Cache-Control: public, max-age=31536000, immutable

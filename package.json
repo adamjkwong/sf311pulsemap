@@ -1,0 +1,34 @@
+{
+  "name": "311-project",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SF 311 Interactive Neighborhood Pulse Map — fast, mobile-first visualization of San Francisco 311 service requests",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "npx serve out",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "sync:72h": "python3 scripts/ingest_311.py --mode 72h",
+    "sync:30d": "python3 scripts/ingest_311.py --mode 30d",
+    "sync:all": "python3 scripts/ingest_311.py --mode all",
+    "test:py": "python3 -m unittest discover -s tests -v"
+  },
+  "dependencies": {
+    "lucide-react": "^0.511.0",
+    "maplibre-gl": "^5.5.0",
+    "next": "^15.3.2",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.1.7",
+    "@types/node": "^22.15.18",
+    "@types/react": "^19.1.4",
+    "@types/react-dom": "^19.1.4",
+    "eslint": "^9.27.0",
+    "eslint-config-next": "^15.3.2",
+    "tailwindcss": "^4.1.7",
+    "typescript": "^5.8.3"
+  }
+}

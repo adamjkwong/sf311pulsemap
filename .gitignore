@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.*
+
+# Next.js build & static export
+.next/
+out/
+build/
+
+# Environment variables (NEVER commit real tokens)
+.env
+.env.local
+.env.*.local
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# OS & Editors
+.DS_Store
+*.pem
+npm-debug.log*
+.vscode/
+.idea/
