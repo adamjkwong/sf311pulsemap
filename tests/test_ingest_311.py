@@ -272,6 +272,56 @@ class TestSnapshotBuilderAndHelpers(unittest.TestCase):
             "blocked_curbs",
         )
 
+    def test_build_analytics_from_snapshots_computes_slas_and_scorecard(self) -> None:
+        raw = [
+            {
+                "service_request_id": "2001",
+                "requested_datetime": "2026-11-26T10:00:00.000",
+                "closed_date": "2026-11-26T16:00:00.000",
+                "status_description": "Closed",
+                "agency_responsible": "PW - Street and Environmental Services",
+                "service_name": "Street and Sidewalk Cleaning",
+                "address": "100 VALENCIA ST, SAN FRANCISCO, CA, 94103",
+                "supervisor_district": "9",
+                "neighborhoods_sffind_boundaries": "Mission",
+                "lat": "37.76",
+                "long": "-122.42",
+                "source": "Mobile",
+            },
+            {
+                "service_request_id": "2002",
+                "requested_datetime": "2026-11-27T08:00:00.000",
+                "status_description": "Open",
+                "agency_responsible": "MTA - Parking Enforcement",
+                "service_name": "Parking Enforcement",
+                "service_subtype": "abandoned_vehicle",
+                "address": "100 VALENCIA ST, SAN FRANCISCO, CA, 94103",
+                "supervisor_district": "9",
+                "neighborhoods_sffind_boundaries": "Mission",
+                "lat": "37.76",
+                "long": "-122.42",
+                "source": "Web",
+            },
+        ]
+        snap, _ = ingest_311.build_snapshot(
+            raw,
+            window_name="30d",
+            cutoff_iso="2026-10-28T00:00:00",
+            generated_at_utc="2026-11-28T18:00:00Z",
+        )
+        analytics = ingest_311.build_analytics_from_snapshots(
+            snap,
+            None,
+            now_utc=datetime(2026, 11, 28, 18, 0, 0, tzinfo=timezone.utc),
+        )
+        w30 = analytics["windows"]["30d"]
+        self.assertEqual(w30["kpis"]["total"], 2)
+        self.assertEqual(w30["kpis"]["closed"], 1)
+        self.assertEqual(w30["kpis"]["resolutionRatePct"], 50.0)
+        self.assertEqual(w30["kpis"]["medianCloseHours"], 6.0)
+        self.assertEqual(w30["neighborhoods"][0]["name"], "Mission")
+        self.assertEqual(w30["hotspots"][0]["count"], 2)
+
     def test_atomic_write_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "nested" / "meta.json"

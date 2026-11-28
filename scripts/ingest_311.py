@@ -744,6 +744,405 @@ def load_existing_meta(meta_path: Path) -> dict[str, Any]:
         return {}
 
 
+def normalize_agency_group(agency_raw: str | None) -> tuple[str, str]:
+    """Group granular SF agency queue strings into top-level civic agencies."""
+    text = (agency_raw or "").strip()
+    if not text:
+        return ("SF311", "San Francisco 311")
+    low = text.lower()
+    if low.startswith("pw") or "dpw" in low or "public works" in low:
+        return ("DPW", "Public Works (DPW)")
+    if low.startswith("mta") or "sfmta" in low or "municipal transportation" in low:
+        return ("SFMTA", "Transit & Parking (SFMTA)")
+    if low.startswith("puc") or "sfpuc" in low or "utilities" in low:
+        return ("SFPUC", "Water, Sewer & Lights (SFPUC)")
+    if low.startswith("rpd") or "rec" in low or "park" in low:
+        return ("Rec & Park", "Recreation & Parks")
+    if low.startswith("cbd"):
+        return ("CBD", "Community Benefit Districts")
+    if "hsoc" in low or "homeless" in low:
+        return ("HSH", "Homelessness & Supportive Housing")
+    if "dph" in low or "health" in low:
+        return ("SFDPH", "Public Health (SFDPH)")
+    if "dbi" in low or "building" in low:
+        return ("DBI", "Building Inspection (DBI)")
+    if "police" in low or "sfpd" in low:
+        return ("SFPD", "Police (SFPD)")
+    if "311" in low:
+        return ("SF311", "San Francisco 311")
+    return ("Other", "Other City Agencies")
+
+
+def _percentile(sorted_vals: list[float], pct: float) -> float | None:
+    if not sorted_vals:
+        return None
+    if len(sorted_vals) == 1:
+        return round(sorted_vals[0], 1)
+    idx = (len(sorted_vals) - 1) * pct
+    lo = int(idx)
+    hi = min(lo + 1, len(sorted_vals) - 1)
+    frac = idx - lo
+    return round(sorted_vals[lo] + (sorted_vals[hi] - sorted_vals[lo]) * frac, 1)
+
+
+def _parse_sf_local_dt(ts: str) -> datetime | None:
+    if not ts or len(ts) < 19:
+        return None
+    try:
+        return datetime.fromisoformat(ts[:19]).replace(tzinfo=SF_TZ)
+    except ValueError:
+        return None
+
+
+def _compute_window_analytics(
+    records: list[dict[str, Any]],
+    *,
+    now_sf: datetime,
+    days_target: int,
+) -> dict[str, Any]:
+    """Compute civic KPIs, daily trend, 7x24 heatmap, agency SLAs, neighborhoods, and hotspots."""
+    total = len(records)
+    open_count = 0
+    closed_count = 0
+    close_hours_all: list[float] = []
+    open_age_hours_all: list[float] = []
+
+    daily_map: dict[str, dict[str, Any]] = {}
+    # 7 rows (Mon=0..Sun=6) x 24 hours
+    heatmap: list[list[int]] = [[0] * 24 for _ in range(7)]
+
+    cat_stats: dict[str, dict[str, Any]] = {
+        cat: {"total": 0, "open": 0, "closed": 0, "close_hours": []} for cat in CATEGORY_KEYS
+    }
+    agency_stats: dict[str, dict[str, Any]] = {}
+    channel_counts: dict[str, int] = {}
+    nb_stats: dict[str, dict[str, Any]] = {}
+    hotspot_stats: dict[str, dict[str, Any]] = {}
+
+    for rec in records:
+        req_dt = rec["req_dt"]
+        cls_dt = rec["cls_dt"]
+        is_closed = rec["is_closed"]
+        cat = rec["cat"]
+        cat_idx = CATEGORY_INDEX[cat]
+
+        if is_closed:
+            closed_count += 1
+        else:
+            open_count += 1
+
+        # Resolution time & open backlog age
+        close_hr: float | None = None
+        if is_closed and cls_dt is not None:
+            diff_hr = (cls_dt - req_dt).total_seconds() / 3600.0
+            if 0.0 <= diff_hr <= 24 * 120:
+                close_hr = diff_hr
+                close_hours_all.append(diff_hr)
+        elif not is_closed:
+            age_hr = (now_sf - req_dt).total_seconds() / 3600.0
+            if 0.0 <= age_hr <= 24 * 120:
+                open_age_hours_all.append(age_hr)
+
+        # Daily bucket
+        day_key = req_dt.strftime("%Y-%m-%d")
+        day_entry = daily_map.get(day_key)
+        if day_entry is None:
+            day_entry = {
+                "date": day_key,
+                "total": 0,
+                "open": 0,
+                "closed": 0,
+                "byCat": [0] * len(CATEGORY_KEYS),
+            }
+            daily_map[day_key] = day_entry
+        day_entry["total"] += 1
+        if is_closed:
+            day_entry["closed"] += 1
+        else:
+            day_entry["open"] += 1
+        day_entry["byCat"][cat_idx] += 1
+
+        # 7x24 heatmap (Mon=0..Sun=6)
+        heatmap[req_dt.weekday()][req_dt.hour] += 1
+
+        # Category stats
+        cs = cat_stats[cat]
+        cs["total"] += 1
+        if is_closed:
+            cs["closed"] += 1
+            if close_hr is not None:
+                cs["close_hours"].append(close_hr)
+        else:
+            cs["open"] += 1
+
+        # Agency stats
+        ag_code, ag_name = normalize_agency_group(rec["agency"])
+        ags = agency_stats.get(ag_code)
+        if ags is None:
+            ags = {
+                "code": ag_code,
+                "name": ag_name,
+                "total": 0,
+                "open": 0,
+                "closed": 0,
+                "close_hours": [],
+            }
+            agency_stats[ag_code] = ags
+        ags["total"] += 1
+        if is_closed:
+            ags["closed"] += 1
+            if close_hr is not None:
+                ags["close_hours"].append(close_hr)
+        else:
+            ags["open"] += 1
+
+        # Source channel
+        src_label = rec["source"] or "Other"
+        if src_label == "SF311 Live":
+            src_label = "Mobile / Open311"
+        elif src_label == "Mobile":
+            src_label = "Mobile / Open311"
+        channel_counts[src_label] = channel_counts.get(src_label, 0) + 1
+
+        # Neighborhood scorecard
+        nb = rec["neighborhood"]
+        if nb:
+            nbs = nb_stats.get(nb)
+            if nbs is None:
+                nbs = {
+                    "name": nb,
+                    "districts": {},
+                    "lat_sum": 0.0,
+                    "lng_sum": 0.0,
+                    "total": 0,
+                    "open": 0,
+                    "closed": 0,
+                    "close_hours": [],
+                    "by_cat": [0] * len(CATEGORY_KEYS),
+                }
+                nb_stats[nb] = nbs
+            nbs["total"] += 1
+            nbs["lat_sum"] += rec["lat"]
+            nbs["lng_sum"] += rec["lng"]
+            nbs["by_cat"][cat_idx] += 1
+            if rec["district"]:
+                nbs["districts"][rec["district"]] = nbs["districts"].get(rec["district"], 0) + 1
+            if is_closed:
+                nbs["closed"] += 1
+                if close_hr is not None:
+                    nbs["close_hours"].append(close_hr)
+            else:
+                nbs["open"] += 1
+
+        # Recurring street hotspots
+        addr = rec["address"]
+        if addr and len(addr) >= 5 and "not associated" not in addr.lower():
+            key = addr.upper()
+            hs = hotspot_stats.get(key)
+            if hs is None:
+                hs = {
+                    "address": addr,
+                    "neighborhood": nb,
+                    "lat": rec["lat"],
+                    "lng": rec["lng"],
+                    "count": 0,
+                    "open": 0,
+                    "by_cat": [0] * len(CATEGORY_KEYS),
+                }
+                hotspot_stats[key] = hs
+            hs["count"] += 1
+            if not is_closed:
+                hs["open"] += 1
+            hs["by_cat"][cat_idx] += 1
+            if nb and not hs["neighborhood"]:
+                hs["neighborhood"] = nb
+
+    close_hours_all.sort()
+    open_age_hours_all.sort()
+    daily_list = [daily_map[k] for k in sorted(daily_map.keys())]
+    days_covered = max(1, len(daily_list))
+
+    categories_out = []
+    for cat in CATEGORY_KEYS:
+        cs = cat_stats[cat]
+        ch = sorted(cs["close_hours"])
+        categories_out.append(
+            {
+                "id": cat,
+                "total": cs["total"],
+                "open": cs["open"],
+                "closed": cs["closed"],
+                "resolutionRatePct": round((cs["closed"] / cs["total"]) * 100, 1) if cs["total"] else 0.0,
+                "medianCloseHours": _percentile(ch, 0.5),
+                "p90CloseHours": _percentile(ch, 0.9),
+            }
+        )
+
+    agencies_out = []
+    for ags in sorted(agency_stats.values(), key=lambda x: x["total"], reverse=True)[:10]:
+        ch = sorted(ags["close_hours"])
+        agencies_out.append(
+            {
+                "code": ags["code"],
+                "name": ags["name"],
+                "total": ags["total"],
+                "open": ags["open"],
+                "closed": ags["closed"],
+                "resolutionRatePct": round((ags["closed"] / ags["total"]) * 100, 1) if ags["total"] else 0.0,
+                "medianCloseHours": _percentile(ch, 0.5),
+            }
+        )
+
+    channels_out = [
+        {
+            "source": src,
+            "count": cnt,
+            "pct": round((cnt / total) * 100, 1) if total else 0.0,
+        }
+        for src, cnt in sorted(channel_counts.items(), key=lambda kv: kv[1], reverse=True)[:6]
+    ]
+
+    neighborhoods_out = []
+    for nbs in sorted(nb_stats.values(), key=lambda x: x["total"], reverse=True):
+        ch = sorted(nbs["close_hours"])
+        top_cat_idx = max(range(len(CATEGORY_KEYS)), key=lambda i: nbs["by_cat"][i])
+        top_dist = (
+            max(nbs["districts"].items(), key=lambda kv: kv[1])[0]
+            if nbs["districts"]
+            else ""
+        )
+        neighborhoods_out.append(
+            {
+                "name": nbs["name"],
+                "district": top_dist,
+                "lat": round(nbs["lat_sum"] / nbs["total"], 5),
+                "lng": round(nbs["lng_sum"] / nbs["total"], 5),
+                "total": nbs["total"],
+                "open": nbs["open"],
+                "closed": nbs["closed"],
+                "resolutionRatePct": round((nbs["closed"] / nbs["total"]) * 100, 1) if nbs["total"] else 0.0,
+                "medianCloseHours": _percentile(ch, 0.5),
+                "topCategory": CATEGORY_KEYS[top_cat_idx],
+            }
+        )
+
+    hotspots_out = []
+    for hs in sorted(hotspot_stats.values(), key=lambda x: x["count"], reverse=True)[:12]:
+        top_cat_idx = max(range(len(CATEGORY_KEYS)), key=lambda i: hs["by_cat"][i])
+        hotspots_out.append(
+            {
+                "address": hs["address"],
+                "neighborhood": hs["neighborhood"],
+                "count": hs["count"],
+                "open": hs["open"],
+                "topCategory": CATEGORY_KEYS[top_cat_idx],
+                "lat": hs["lat"],
+                "lng": hs["lng"],
+            }
+        )
+
+    return {
+        "daysTarget": days_target,
+        "kpis": {
+            "total": total,
+            "open": open_count,
+            "closed": closed_count,
+            "resolutionRatePct": round((closed_count / total) * 100, 1) if total else 0.0,
+            "medianCloseHours": _percentile(close_hours_all, 0.5),
+            "p90CloseHours": _percentile(close_hours_all, 0.9),
+            "medianOpenAgeHours": _percentile(open_age_hours_all, 0.5),
+            "avgPerDay": round(total / days_covered),
+            "daysCovered": days_covered,
+        },
+        "daily": daily_list,
+        "heatmap": heatmap,
+        "categories": categories_out,
+        "agencies": agencies_out,
+        "channels": channels_out,
+        "neighborhoods": neighborhoods_out,
+        "hotspots": hotspots_out,
+    }
+
+
+def _hydrate_snapshot_for_analytics(snap: dict[str, Any]) -> list[dict[str, Any]]:
+    lookups = snap.get("lookups") or {}
+    agencies = lookups.get("agencies") or []
+    neighborhoods = lookups.get("neighborhoods") or []
+    sources = lookups.get("sources") or []
+    out: list[dict[str, Any]] = []
+    for row in snap.get("rows") or []:
+        req_dt = _parse_sf_local_dt(row[1])
+        if req_dt is None:
+            continue
+        cls_dt = _parse_sf_local_dt(row[2]) if row[2] else None
+        ag_idx = row[6]
+        nb_idx = row[12]
+        src_idx = row[15]
+        cat_idx = row[16]
+        out.append(
+            {
+                "id": row[0],
+                "req_dt": req_dt,
+                "cls_dt": cls_dt,
+                "is_closed": row[4] == "C",
+                "agency": agencies[ag_idx] if 0 <= ag_idx < len(agencies) else "",
+                "address": row[10] or "",
+                "district": row[11] or "",
+                "neighborhood": neighborhoods[nb_idx] if 0 <= nb_idx < len(neighborhoods) else "",
+                "lat": float(row[13]),
+                "lng": float(row[14]),
+                "source": sources[src_idx] if 0 <= src_idx < len(sources) else "",
+                "cat": CATEGORY_KEYS[cat_idx] if 0 <= cat_idx < len(CATEGORY_KEYS) else "other",
+            }
+        )
+    return out
+
+
+def build_analytics_from_snapshots(
+    snap_30d: dict[str, Any],
+    snap_72h: dict[str, Any] | None,
+    *,
+    now_utc: datetime,
+) -> dict[str, Any]:
+    """Fuse 30d rollup + latest 72h live snapshot into compact pre-aggregated analytics.json."""
+    by_id: dict[str, dict[str, Any]] = {}
+    for rec in _hydrate_snapshot_for_analytics(snap_30d):
+        by_id[rec["id"]] = rec
+    if snap_72h:
+        for rec in _hydrate_snapshot_for_analytics(snap_72h):
+            existing = by_id.get(rec["id"])
+            if existing:
+                # Preserve DataSF neighborhood/district while adopting fresher status/close time
+                merged = dict(existing)
+                merged["is_closed"] = rec["is_closed"]
+                if rec["cls_dt"]:
+                    merged["cls_dt"] = rec["cls_dt"]
+                by_id[rec["id"]] = merged
+            else:
+                by_id[rec["id"]] = rec
+
+    all_records = list(by_id.values())
+    now_sf = now_utc.astimezone(SF_TZ)
+    cutoff_7d = now_sf - timedelta(days=7)
+    records_7d = [r for r in all_records if r["req_dt"] >= cutoff_7d]
+
+    dates = [r["req_dt"].strftime("%Y-%m-%d") for r in all_records]
+    generated_at_utc = now_utc.replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+    return {
+        "schemaVersion": 1,
+        "generatedAt": generated_at_utc,
+        "dateRange": {
+            "start": min(dates) if dates else "",
+            "end": max(dates) if dates else "",
+        },
+        "windows": {
+            "30d": _compute_window_analytics(all_records, now_sf=now_sf, days_target=30),
+            "7d": _compute_window_analytics(records_7d, now_sf=now_sf, days_target=7),
+        },
+    }
+
+
 def run_sync(mode: str, output_dir: Path, now_utc: datetime | None = None) -> dict[str, Any]:
     repo_root = Path(__file__).resolve().parent.parent
     load_dotenv_local(repo_root / ".env.local")
@@ -851,6 +1250,27 @@ def run_sync(mode: str, output_dir: Path, now_utc: datetime | None = None) -> di
     }
     atomic_write_json(meta_path, updated_meta)
     print(f"[ingest_311] Updated {meta_path}", file=sys.stderr)
+
+    # Rebuild compact analytics.json whenever 30d rollup exists on disk
+    path_30d = output_dir / "rolling-30d.json"
+    path_72h = output_dir / "latest-72h.json"
+    if path_30d.is_file():
+        snap_30d_obj = json.loads(path_30d.read_text(encoding="utf-8"))
+        snap_72h_obj = (
+            json.loads(path_72h.read_text(encoding="utf-8")) if path_72h.is_file() else None
+        )
+        analytics_payload = build_analytics_from_snapshots(
+            snap_30d_obj,
+            snap_72h_obj,
+            now_utc=now,
+        )
+        size_analytics = atomic_write_json(output_dir / "analytics.json", analytics_payload)
+        print(
+            f"[ingest_311] Wrote analytics.json ({size_analytics / 1024:.1f} KiB, "
+            f"{len(analytics_payload['windows']['30d']['neighborhoods'])} neighborhoods)",
+            file=sys.stderr,
+        )
+
     return updated_meta
 
 
@@ -858,9 +1278,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Ingest SF 311 cases from DataSF Socrata API.")
     parser.add_argument(
         "--mode",
-        choices=("72h", "30d", "all"),
+        choices=("72h", "30d", "all", "analytics"),
         default="72h",
-        help="Which snapshot(s) to sync (default: 72h).",
+        help="Which snapshot(s) to sync (default: 72h; 'analytics' rebuilds analytics.json from local snapshots).",
     )
     parser.add_argument(
         "--output-dir",

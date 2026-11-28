@@ -1,12 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import {
   AlertCircle,
   BarChart3,
   Coffee,
   Info,
   Mail,
+  Map as MapIcon,
   Moon,
   PlusCircle,
   RefreshCw,
@@ -269,12 +271,30 @@ export function PulseApp() {
   );
   const newestCaseEpochMs = merged72hResult.merged[0]?.requestedEpochMs ?? 0;
 
-  // Handle `?case=<id>` shareable URL deep links once 72h data arrives
+  // Handle `?case=<id>` or `?lat=...&lng=...&zoom=...&neighborhood=...` deep links from /analytics or shares
   useEffect(() => {
     if (deepLinkHandledRef.current || !snap72h) return;
     deepLinkHandledRef.current = true;
 
     const params = new URLSearchParams(window.location.search);
+    const latParam = Number(params.get("lat"));
+    const lngParam = Number(params.get("lng"));
+    const zoomParam = Number(params.get("zoom"));
+    const nbParam = params.get("neighborhood")?.trim();
+    if (
+      Number.isFinite(latParam) &&
+      Number.isFinite(lngParam) &&
+      latParam >= 37.68 &&
+      latParam <= 37.84 &&
+      lngParam >= -122.53 &&
+      lngParam <= -122.34
+    ) {
+      flyTo(lngParam, latParam, Number.isFinite(zoomParam) && zoomParam > 10 ? zoomParam : 15);
+      if (nbParam) {
+        notify(`Focused on ${nbParam}`);
+      }
+    }
+
     const caseId = params.get("case")?.trim();
     if (!caseId) return;
 
@@ -635,11 +655,51 @@ export function PulseApp() {
             </span>
           </button>
 
+          {/* Primary Route Navigation (Live Map <-> Analytics Landing Page) */}
+          <nav aria-label="Primary" className="hidden shrink-0 items-center md:inline-flex">
+            <ul
+              className="inline-flex items-center gap-0.5 rounded-xl border p-0.5 text-xs font-medium"
+              style={{
+                borderColor: "var(--border-subtle)",
+                backgroundColor: "var(--surface-subtle)",
+              }}
+            >
+              <li>
+                <Link
+                  href="/"
+                  aria-current="page"
+                  className="nav-route-link inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 transition"
+                >
+                  <MapIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                  Map
+                </Link>
+              </li>
+              <li>
+                <Link
+                  href="/analytics"
+                  className="nav-route-link inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 transition hover:opacity-85"
+                >
+                  <BarChart3 className="h-3.5 w-3.5" aria-hidden="true" />
+                  Analytics
+                </Link>
+              </li>
+            </ul>
+          </nav>
+
           {/* Search Bar */}
           <SearchBar incidents={visibleIncidents} onSelectTarget={handleSearchTarget} />
 
           {/* Action Buttons */}
           <nav aria-label="Utility actions" className="ml-auto flex shrink-0 items-center gap-1.5">
+            <Link
+              href="/analytics"
+              aria-label="Open SF 311 Analytics page"
+              title="30-day SF 311 Analytics & Neighborhood Scorecard"
+              className="touch-target inline-flex h-9 w-9 items-center justify-center rounded-xl border transition hover:bg-black/5 dark:hover:bg-white/10 md:hidden"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              <BarChart3 className="h-4 w-4 text-orange-500" aria-hidden="true" />
+            </Link>
             <button
               type="button"
               onClick={() => pullLiveStream({ manual: true, pages: 2 })}

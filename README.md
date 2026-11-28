@@ -1,8 +1,9 @@
 # SF 311 Pulse Map
 
-**Live Site:** [https://sf311pulsemap.pages.dev](https://sf311pulsemap.pages.dev)
+**Live Map:** [https://sf311pulsemap.pages.dev](https://sf311pulsemap.pages.dev)  
+**Civic Analytics & Neighborhood Scorecard:** [https://sf311pulsemap.pages.dev/analytics](https://sf311pulsemap.pages.dev/analytics)
 
-A fast, mobile-first, open-source interactive map visualizing San Francisco 311 service requests in real time. Fuses San Francisco's live Open311 v2 stream (updated to the minute, with submitted photos) on top of pre-built 72-hour and 30-day DataSF snapshots, plus live browser-side DataSF Socrata queries for custom historical ranges beyond 30 days.
+A fast, mobile-first, open-source interactive map and civic analytics portal visualizing San Francisco 311 service requests in real time. Fuses San Francisco's live Open311 v2 stream (updated to the minute, with submitted photos) on top of pre-built 72-hour and 30-day DataSF snapshots, plus live browser-side DataSF Socrata queries for custom historical ranges beyond 30 days.
 
 All issue submissions remain strictly external via official SF.gov intake links — zero local database writes, zero user accounts, and zero required map tokens.
 
