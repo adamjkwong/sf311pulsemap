@@ -91,34 +91,40 @@ export function categoryFromIndex(index: number): CategoryId {
 }
 
 /**
- * Mirrors scripts/ingest_311.py normalize_category() so live browser Socrata
- * queries produce identical categories to pre-built static snapshots.
+ * Mirrors scripts/ingest_311.py normalize_category() so DataSF snapshots,
+ * live Open311 v2 requests, and browser Socrata queries map identically.
  */
 export function normalizeCategory(
   serviceName?: string | null,
   serviceSubtype?: string | null,
   serviceDetails?: string | null,
+  serviceCode?: string | null,
 ): CategoryId {
   const name = (serviceName ?? "").trim().toLowerCase();
   const subtype = (serviceSubtype ?? "").trim().toLowerCase();
   const details = (serviceDetails ?? "").trim().toLowerCase();
-  const combined = `${name} ${subtype} ${details}`;
+  const code = (serviceCode ?? "").trim().toLowerCase();
+  const combined = `${name} ${subtype} ${details} ${code}`;
 
   if (
     name.includes("abandoned vehicle") ||
+    code.includes("abandoned vehicle") ||
     subtype.includes("abandoned_vehicle") ||
-    (name.includes("parking enforcement") && subtype.includes("abandoned"))
+    (combined.includes("parking enforcement") && subtype.includes("abandoned"))
   ) {
     return "abandoned_vehicles";
   }
 
   if (
     name.includes("tree maintenance") ||
+    code.includes("tree maintenance") ||
     name.includes("streetlight") ||
+    code.includes("streetlight") ||
     name.includes("traffic signal") ||
-    name.includes("mta parking traffic signs") ||
+    name.includes("traffic sign") ||
+    code.includes("parking traffic signs") ||
     name.includes("sign repair") ||
-    (name.includes("damage") &&
+    (combined.includes("damage") &&
       (subtype.includes("traffic_signal") ||
         subtype.includes("traffic signal") ||
         subtype.includes("streetlight") ||
@@ -129,11 +135,18 @@ export function normalizeCategory(
 
   if (
     name.includes("sewer") ||
+    code.includes("sewer") ||
+    name.includes("flooding") ||
     name.includes("catch basin") ||
     name.includes("street defect") ||
+    code.includes("street defect") ||
     name.includes("sidewalk and curb") ||
+    name.includes("curb or sidewalk") ||
+    code.includes("sidewalk and curb") ||
     name.includes("damage property") ||
     name.includes("damaged property") ||
+    name.includes("damaged public property") ||
+    code.includes("damage property") ||
     name.includes("water quality") ||
     name.includes("waste of water") ||
     combined.includes("manhole") ||
@@ -146,7 +159,10 @@ export function normalizeCategory(
 
   if (
     name.includes("street and sidewalk cleaning") ||
+    name.includes("street or sidewalk cleaning") ||
+    code.includes("street and sidewalk cleaning") ||
     name.includes("graffiti") ||
+    code.includes("graffiti") ||
     name.includes("illegal posting") ||
     name.includes("litter receptacle")
   ) {
@@ -155,9 +171,15 @@ export function normalizeCategory(
 
   if (
     name.includes("blocked street") ||
+    name.includes("blocked pedestrian") ||
+    name.includes("blocked driveway") ||
+    name.includes("illegal parking") ||
+    name.includes("scooter and bike parking") ||
+    code.includes("blocked street and sidewalk") ||
     name.includes("shared spaces") ||
     name.includes("curbside") ||
     name.includes("parking enforcement") ||
+    code.includes("parking enforcement") ||
     subtype.includes("blocked_sidewalk") ||
     subtype.includes("blocking_bicycle_lane")
   ) {
@@ -165,6 +187,38 @@ export function normalizeCategory(
   }
 
   return "other";
+}
+
+export function agencyFromServiceCode(serviceCode?: string | null): string {
+  const code = (serviceCode ?? "").trim();
+  if (!code) return "San Francisco 311";
+  const parts = code.split(":");
+  const prefix = (parts[0] ?? "").toUpperCase();
+  const unit = (parts[1] ?? "").toUpperCase();
+
+  if (prefix === "PW") {
+    if (unit === "BSES") return "PW - Street and Environmental Services";
+    if (unit === "BSM") return "PW - Street-Use & Mapping";
+    if (unit === "BSSR") return "PW - Street and Sewer Repair";
+    if (unit === "BUF") return "PW - Urban Forestry";
+    return "DPW - Public Works";
+  }
+  if (prefix === "MTA") {
+    return unit ? `MTA - ${parts[1]}` : "SFMTA";
+  }
+  if (prefix === "PUC") {
+    return unit ? `PUC - ${parts[1]}` : "SFPUC";
+  }
+  if (prefix === "RPD") {
+    return "RPD - Recreation and Parks";
+  }
+  if (prefix === "HSOC") {
+    return "HSOC - Healthy Streets Operations";
+  }
+  if (prefix === "CITY SERVICES") {
+    return parts[2] ? `SF311 - ${parts[2]}` : "San Francisco 311";
+  }
+  return "San Francisco 311";
 }
 
 const SUBTYPE_OVERRIDES: Record<string, string> = {

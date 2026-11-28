@@ -1,9 +1,9 @@
 "use client";
 
-import { ArrowUpRight, Coffee, Database, Layers, RefreshCw } from "lucide-react";
+import { ArrowUpRight, Coffee, Database, Layers, Radio, RefreshCw } from "lucide-react";
 import { CATEGORY_LIST } from "@/lib/categories";
 import { BUY_ME_A_COFFEE_URL } from "@/lib/sfgov";
-import { formatRelativeSync, formatSfDateTime } from "@/lib/time";
+import { formatPostedAtLine, formatRelativeAge, formatRelativeSync, formatSfDateTime } from "@/lib/time";
 import type { SyncMeta } from "@/lib/types";
 import { ModalDialog } from "./ModalDialog";
 
@@ -12,9 +12,22 @@ interface AboutModalProps {
   onClose: () => void;
   meta: SyncMeta | null;
   activeSourceLabel: string;
+  newestCaseEpochMs: number;
+  liveAddedCount: number;
+  liveConnected: boolean;
+  nowMs: number;
 }
 
-export function AboutModal({ open, onClose, meta, activeSourceLabel }: AboutModalProps) {
+export function AboutModal({
+  open,
+  onClose,
+  meta,
+  activeSourceLabel,
+  newestCaseEpochMs,
+  liveAddedCount,
+  liveConnected,
+  nowMs,
+}: AboutModalProps) {
   const win72 = meta?.windows?.["72h"];
   const win30 = meta?.windows?.["30d"];
 
@@ -47,26 +60,40 @@ export function AboutModal({ open, onClose, meta, activeSourceLabel }: AboutModa
           >
             <div>
               <div className="text-[11px] font-medium uppercase" style={{ color: "var(--text-secondary)" }}>
-                Active View Source
+                Real-Time Open311 Stream
               </div>
-              <div className="mt-0.5 font-medium">{activeSourceLabel}</div>
-            </div>
-            <div>
-              <div className="text-[11px] font-medium uppercase" style={{ color: "var(--text-secondary)" }}>
-                Snapshot Last Synced
+              <div className="mt-0.5 flex items-center gap-1.5 font-medium">
+                <Radio
+                  className={`h-3.5 w-3.5 ${liveConnected ? "text-emerald-500" : "text-amber-500"}`}
+                  aria-hidden="true"
+                />
+                <span>
+                  {newestCaseEpochMs
+                    ? `Newest case ${formatRelativeAge(newestCaseEpochMs, nowMs)}`
+                    : "Connecting..."}
+                </span>
               </div>
-              <div className="mt-0.5 font-medium">
-                {meta?.lastSyncedAt ? formatRelativeSync(meta.lastSyncedAt) : "Live"}
-              </div>
-              {meta?.lastSyncedAt ? (
+              {newestCaseEpochMs ? (
                 <div className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
-                  {formatSfDateTime(meta.lastSyncedAt)}
+                  {formatPostedAtLine(newestCaseEpochMs)}
+                  {liveAddedCount > 0 ? ` · +${liveAddedCount} live today` : ""}
                 </div>
               ) : null}
             </div>
             <div>
               <div className="text-[11px] font-medium uppercase" style={{ color: "var(--text-secondary)" }}>
-                DataSF Upstream Refresh
+                Active View Source
+              </div>
+              <div className="mt-0.5 font-medium">{activeSourceLabel}</div>
+              {meta?.lastSyncedAt ? (
+                <div className="text-[11px]" style={{ color: "var(--text-secondary)" }}>
+                  Snapshot synced {formatRelativeSync(meta.lastSyncedAt, nowMs)}
+                </div>
+              ) : null}
+            </div>
+            <div>
+              <div className="text-[11px] font-medium uppercase" style={{ color: "var(--text-secondary)" }}>
+                DataSF Daily Archive
               </div>
               <div className="mt-0.5 font-medium">
                 {meta?.datasf?.rowsUpdatedAt
@@ -86,18 +113,25 @@ export function AboutModal({ open, onClose, meta, activeSourceLabel }: AboutModa
           </div>
 
           <p className="mt-2.5 text-xs leading-relaxed" style={{ color: "var(--text-secondary)" }}>
-            Static 72-hour snapshots refresh hourly and 30-day rollups refresh daily right after
-            DataSF&apos;s morning batch publish. Selecting a custom calendar window older than 30
-            days queries the{" "}
+            Because DataSF&apos;s archive publishes once daily, SF 311 Pulse fuses the{" "}
+            <a
+              href="https://mobile311.sfgov.org/open311/v2/requests.json"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline decoration-dotted underline-offset-2 hover:opacity-80"
+            >
+              live SF Open311 v2 stream
+            </a>{" "}
+            directly in your browser (auto-refreshing every 90s) on top of hourly 72h &amp; daily 30d{" "}
             <a
               href="https://data.sfgov.org/City-Infrastructure/311-Cases/vw6y-z8j6"
               target="_blank"
               rel="noopener noreferrer"
               className="underline decoration-dotted underline-offset-2 hover:opacity-80"
             >
-              DataSF 311 Cases Socrata API
+              DataSF 311 Cases
             </a>{" "}
-            directly from your browser.
+            snapshots.
           </p>
         </section>
 

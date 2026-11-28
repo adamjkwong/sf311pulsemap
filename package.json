@@ -1,11 +1,12 @@
 {
-  "name": "311-project",
+  "name": "sf311pulsemap",
   "version": "1.0.0",
   "private": true,
   "description": "SF 311 Interactive Neighborhood Pulse Map — fast, mobile-first visualization of San Francisco 311 service requests",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "deploy": "npm run build && wrangler pages deploy out --project-name sf311pulsemap --branch main",
     "start": "npx serve out",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
@@ -29,6 +30,7 @@
     "eslint": "^9.27.0",
     "eslint-config-next": "^15.3.2",
     "tailwindcss": "^4.1.7",
-    "typescript": "^5.8.3"
+    "typescript": "^5.8.3",
+    "wrangler": "^4.169.0"
   }
 }

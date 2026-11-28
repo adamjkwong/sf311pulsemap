@@ -19,6 +19,7 @@ import {
   fetchSyncMeta,
 } from "@/lib/data";
 import { SF_DEFAULT_CENTER, SF_DEFAULT_ZOOM } from "@/lib/neighborhoods";
+import { fetchLiveOpen311Recent, mergeLiveIncidents } from "@/lib/open311";
 import { BUY_ME_A_COFFEE_URL } from "@/lib/sfgov";
 import {
   applyColorSchemeMeta,
@@ -31,7 +32,7 @@ import {
   type ResolvedTheme,
 } from "@/lib/theme";
 import {
-  formatRelativeSync,
+  formatRelativeAge,
   parseSfFloatingTimestamp,
   toSfDateInputValue,
 } from "@/lib/time";
@@ -66,8 +67,14 @@ export function PulseApp() {
   const [meta, setMeta] = useState<SyncMeta | null>(null);
   const [snap72h, setSnap72h] = useState<Incident[] | null>(null);
   const [snap30d, setSnap30d] = useState<Incident[] | null>(null);
+  const [liveIncidents, setLiveIncidents] = useState<Incident[]>([]);
+  const [liveConnected, setLiveConnected] = useState(false);
+  const [refreshingLive, setRefreshingLive] = useState(false);
   const [liveCustomIncidents, setLiveCustomIncidents] = useState<Incident[] | null>(null);
   const [liveTruncated, setLiveTruncated] = useState(false);
+
+  // Live ticking clock so "Posted X minutes ago" stays fresh automatically
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   // Filter & map controls
   const [timeWindow, setTimeWindow] = useState<TimeWindow>("72h");
@@ -143,6 +150,12 @@ export function PulseApp() {
     };
   }, []);
 
+  // Tick `nowMs` every 30s so relative ages ("Posted 3 minutes ago") stay accurate in real time
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+
   // Step 1: Load freshest 72h snapshot + sync metadata immediately on page open
   useEffect(() => {
     const controller = new AbortController();
@@ -166,6 +179,93 @@ export function PulseApp() {
 
     return () => controller.abort();
   }, []);
+
+  // Step 2: Top up immediately with SF's real-time Open311 v2 stream & poll every 90s while visible
+  const pullLiveStream = useCallback(
+    async (opts?: { manual?: boolean; pages?: number }) => {
+      const manual = opts?.manual ?? false;
+      const pages = opts?.pages ?? 4;
+      setRefreshingLive(true);
+      try {
+        const snapshotLatestMs = snap72h?.[0]?.requestedEpochMs ?? 0;
+        const { incidents: fresh } = await fetchLiveOpen311Recent({
+          sinceEpochMs: snapshotLatestMs,
+          maxPages: pages,
+          pageSize: 200,
+        });
+        setLiveIncidents((prev) => {
+          const { merged } = mergeLiveIncidents(prev, fresh);
+          return merged;
+        });
+        setLiveConnected(true);
+        setNowMs(Date.now());
+        if (manual) {
+          notify(`Live feed updated (${fresh.length.toLocaleString()} newest SF 311 reports checked)`);
+        }
+      } catch {
+        if (manual) {
+          notify("Could not reach live SF Open311 stream — showing latest synced snapshot.");
+        }
+      } finally {
+        setRefreshingLive(false);
+      }
+    },
+    [snap72h, notify],
+  );
+
+  useEffect(() => {
+    if (!snap72h) return;
+    let active = true;
+    const controller = new AbortController();
+
+    const snapshotLatestMs = snap72h[0]?.requestedEpochMs ?? 0;
+    fetchLiveOpen311Recent({
+      sinceEpochMs: snapshotLatestMs,
+      maxPages: 5,
+      pageSize: 200,
+      signal: controller.signal,
+    })
+      .then(({ incidents: fresh }) => {
+        if (!active) return;
+        setLiveIncidents(fresh);
+        setLiveConnected(true);
+        setNowMs(Date.now());
+      })
+      .catch(() => {
+        // Gracefully keep pre-synced snapshot if Open311 is temporarily unavailable
+      });
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      fetchLiveOpen311Recent({ maxPages: 1, pageSize: 200 })
+        .then(({ incidents: fresh }) => {
+          if (!active) return;
+          setLiveIncidents((prev) => mergeLiveIncidents(prev, fresh).merged);
+          setLiveConnected(true);
+          setNowMs(Date.now());
+        })
+        .catch(() => {
+          // Silent background poll retry on next tick
+        });
+    }, 90_000);
+
+    return () => {
+      active = false;
+      controller.abort();
+      window.clearInterval(intervalId);
+    };
+  }, [snap72h]);
+
+  // Fuse real-time Open311 reports cleanly on top of 72h & 30d snapshots
+  const merged72hResult = useMemo(
+    () => mergeLiveIncidents(snap72h ?? [], liveIncidents),
+    [snap72h, liveIncidents],
+  );
+  const merged30dResult = useMemo(
+    () => (snap30d ? mergeLiveIncidents(snap30d, liveIncidents) : null),
+    [snap30d, liveIncidents],
+  );
+  const newestCaseEpochMs = merged72hResult.merged[0]?.requestedEpochMs ?? 0;
 
   // Handle `?case=<id>` shareable URL deep links once 72h data arrives
   useEffect(() => {
@@ -276,18 +376,20 @@ export function PulseApp() {
   const timeAndStatusFiltered = useMemo(() => {
     let source: Incident[] = [];
     if (timeWindow === "24h" || timeWindow === "72h") {
-      source = snap72h ?? [];
+      source = merged72hResult.merged;
     } else if (timeWindow === "7d" || timeWindow === "30d") {
-      source = snap30d ?? snap72h ?? [];
+      source = merged30dResult?.merged ?? merged72hResult.merged;
     } else {
-      source = customSourceMode === "static30d" ? (snap30d ?? []) : (liveCustomIncidents ?? []);
+      source =
+        customSourceMode === "static30d"
+          ? (merged30dResult?.merged ?? [])
+          : (liveCustomIncidents ?? []);
     }
 
     if (source.length === 0) return [];
 
-    // Anchor relative windows (24h / 7d) to the newest timestamp in the snapshot (or now if newer)
-    // so windows always remain meaningful even if DataSF's latest batch is a few hours behind wall clock
-    let anchorMs = Date.now();
+    // Anchor relative windows to current wall clock (or newest report if offline/stale)
+    let anchorMs = nowMs;
     const latestInSource = source[0]?.requestedEpochMs ?? 0;
     if (latestInSource > 0 && anchorMs - latestInSource > 12 * 3600 * 1000) {
       anchorMs = latestInSource;
@@ -298,6 +400,8 @@ export function PulseApp() {
 
     if (timeWindow === "24h") {
       minEpochMs = anchorMs - 24 * 3600 * 1000;
+    } else if (timeWindow === "72h") {
+      minEpochMs = anchorMs - 72 * 3600 * 1000;
     } else if (timeWindow === "7d") {
       minEpochMs = anchorMs - 7 * 86_400 * 1000;
     } else if (timeWindow === "custom" && customSourceMode === "static30d") {
@@ -316,13 +420,14 @@ export function PulseApp() {
     return out;
   }, [
     timeWindow,
-    snap72h,
-    snap30d,
+    merged72hResult.merged,
+    merged30dResult,
     liveCustomIncidents,
     customSourceMode,
     customStart,
     customEnd,
     statusFilter,
+    nowMs,
   ]);
 
   // Compute live counts per category for the current time + status window
@@ -438,9 +543,13 @@ export function PulseApp() {
 
   const activeSourceLabel =
     timeWindow === "24h" || timeWindow === "72h"
-      ? "Static 72h Snapshot (latest-72h.json)"
+      ? liveConnected
+        ? "Live SF Open311 + 72h Snapshot"
+        : "Static 72h Snapshot (latest-72h.json)"
       : timeWindow === "7d" || timeWindow === "30d" || customSourceMode === "static30d"
-        ? "Static 30d Rollup (rolling-30d.json)"
+        ? liveConnected
+          ? "Live SF Open311 + 30d Rollup"
+          : "Static 30d Rollup (rolling-30d.json)"
         : `Live DataSF Socrata Query (${customStart} → ${customEnd})`;
 
   return (
@@ -452,6 +561,7 @@ export function PulseApp() {
         </h1>
         <PulseMap
           incidents={visibleIncidents}
+          nowMs={nowMs}
           selectedIncident={selectedIncident}
           onSelectIncident={handleSelectIncident}
           visualMode={visualMode}
@@ -472,14 +582,21 @@ export function PulseApp() {
             type="button"
             onClick={() => setAboutModalOpen(true)}
             className="flex shrink-0 items-center gap-2.5 rounded-xl pr-1 text-left transition hover:opacity-85"
-            aria-label="SF 311 Pulse — open data freshness and about dialog"
+            aria-label="SF 311 Pulse — open live data freshness and about dialog"
           >
-            <span className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-orange-400 shadow-sm dark:bg-orange-500/20 dark:text-orange-400">
+            <span className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-slate-900 shadow-sm dark:bg-emerald-500/20">
               <span
-                className="animate-pulse-beacon absolute inline-flex h-4 w-4 rounded-full bg-orange-500/45"
+                className={`animate-pulse-beacon absolute inline-flex h-4 w-4 rounded-full ${
+                  liveConnected ? "bg-emerald-500/50" : "bg-orange-500/45"
+                }`}
                 aria-hidden="true"
               />
-              <span className="relative h-2.5 w-2.5 rounded-full bg-orange-500" aria-hidden="true" />
+              <span
+                className={`relative h-2.5 w-2.5 rounded-full ${
+                  liveConnected ? "bg-emerald-400" : "bg-orange-500"
+                }`}
+                aria-hidden="true"
+              />
             </span>
             <span className="hidden sm:block">
               <span className="font-display block text-sm font-bold leading-none tracking-tight">
@@ -489,8 +606,8 @@ export function PulseApp() {
                 className="mt-0.5 block text-[11px] leading-none"
                 style={{ color: "var(--text-secondary)" }}
               >
-                {meta?.lastSyncedAt
-                  ? `Synced ${formatRelativeSync(meta.lastSyncedAt)}`
+                {newestCaseEpochMs
+                  ? `${liveConnected ? "Live · " : ""}Latest ${formatRelativeAge(newestCaseEpochMs, nowMs)}`
                   : "San Francisco Live"}
               </span>
             </span>
@@ -501,6 +618,20 @@ export function PulseApp() {
 
           {/* Action Buttons */}
           <nav aria-label="Utility actions" className="ml-auto flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => pullLiveStream({ manual: true, pages: 2 })}
+              disabled={refreshingLive}
+              aria-label="Refresh live SF 311 feed"
+              title="Pull latest real-time SF 311 reports"
+              className="touch-target inline-flex h-9 w-9 items-center justify-center rounded-xl border transition hover:bg-black/5 disabled:opacity-60 dark:hover:bg-white/10"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              <RefreshCw
+                className={`h-4 w-4 ${refreshingLive ? "animate-spin text-emerald-500" : ""}`}
+                aria-hidden="true"
+              />
+            </button>
             <button
               type="button"
               onClick={() => setInsightsOpen((v) => !v)}
@@ -609,10 +740,15 @@ export function PulseApp() {
           open={insightsOpen}
           onClose={() => setInsightsOpen(false)}
           incidents={visibleIncidents}
+          nowMs={nowMs}
           categoryCounts={categoryCounts}
           onJumpNeighborhood={(name, lng, lat) => {
             flyTo(lng, lat, 14.8);
             notify(`Focused on ${name}`);
+          }}
+          onSelectIncident={(incident) => {
+            handleSelectIncident(incident);
+            flyTo(incident.lng, incident.lat, 16.8);
           }}
         />
       </div>
@@ -648,6 +784,7 @@ export function PulseApp() {
       {/* Pin Inspection Drawer (Desktop right panel / Mobile bottom sheet) */}
       <CaseDrawer
         incident={selectedIncident}
+        nowMs={nowMs}
         onClose={() => handleSelectIncident(null)}
         onNotify={notify}
       />
@@ -659,6 +796,10 @@ export function PulseApp() {
         onClose={() => setAboutModalOpen(false)}
         meta={meta}
         activeSourceLabel={activeSourceLabel}
+        newestCaseEpochMs={newestCaseEpochMs}
+        liveAddedCount={merged72hResult.addedCount}
+        liveConnected={liveConnected}
+        nowMs={nowMs}
       />
     </div>
   );

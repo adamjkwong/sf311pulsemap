@@ -32,6 +32,7 @@ from zoneinfo import ZoneInfo
 DATASET_ID = "vw6y-z8j6"
 DATASF_BASE_URL = f"https://data.sf.gov/resource/{DATASET_ID}.json"
 DATASF_METADATA_URL = f"https://data.sf.gov/api/views/{DATASET_ID}.json"
+OPEN311_REQUESTS_URL = "https://mobile311.sfgov.org/open311/v2/requests.json"
 SF_TZ = ZoneInfo("America/Los_Angeles")
 
 # Tight bounding box around San Francisco (includes Treasure Island, Presidio, Ocean Beach)
@@ -43,6 +44,8 @@ SF_LNG_MAX = -122.34
 PAGE_SIZE = 10_000
 MAX_PAGES_72H = 6
 MAX_PAGES_30D = 25
+OPEN311_PAGE_SIZE = 200
+OPEN311_MAX_PAGES = 10
 MAX_RETRIES = 4
 RETRY_BASE_DELAY_SECONDS = 1.5
 REQUEST_TIMEOUT_SECONDS = 30
@@ -126,31 +129,39 @@ def normalize_category(
     service_name: str | None,
     service_subtype: str | None = None,
     service_details: str | None = None,
+    service_code: str | None = None,
 ) -> str:
-    """Map raw DataSF service_name / service_subtype values into 6 signal groups.
+    """Map raw DataSF / Open311 service fields into 6 signal groups.
 
-    Supports both the current Verint-based DataSF taxonomy and legacy SF311 names.
+    Supports live Open311 v2, current Verint DataSF, and legacy SF311 names.
     """
     name = (service_name or "").strip().lower()
     subtype = (service_subtype or "").strip().lower()
     details = (service_details or "").strip().lower()
-    combined = f"{name} {subtype} {details}"
+    code = (service_code or "").strip().lower()
+    combined = f"{name} {subtype} {details} {code}"
 
-    # 1. Abandoned Vehicles (current: Parking Enforcement :: abandoned_vehicle; legacy: Abandoned Vehicle)
-    if "abandoned vehicle" in name or "abandoned_vehicle" in subtype or (
-        "parking enforcement" in name and "abandoned" in subtype
+    # 1. Abandoned Vehicles
+    if (
+        "abandoned vehicle" in name
+        or "abandoned vehicle" in code
+        or "abandoned_vehicle" in subtype
+        or ("parking enforcement" in combined and "abandoned" in subtype)
     ):
         return "abandoned_vehicles"
 
     # 5 (check before drains_hazards so damaged traffic signals/streetlights route here)
     if (
         "tree maintenance" in name
+        or "tree maintenance" in code
         or "streetlight" in name
+        or "streetlight" in code
         or "traffic signal" in name
-        or "mta parking traffic signs" in name
+        or "traffic sign" in name
+        or "parking traffic signs" in code
         or "sign repair" in name
         or (
-            "damage" in name
+            "damage" in combined
             and any(
                 token in subtype
                 for token in ("traffic_signal", "traffic signal", "streetlight", "sign")
@@ -162,11 +173,18 @@ def normalize_category(
     # 2. Drains, Sewers & Street Hazards
     if (
         "sewer" in name
+        or "sewer" in code
+        or "flooding" in name
         or "catch basin" in name
         or "street defect" in name
+        or "street defect" in code
         or "sidewalk and curb" in name
+        or "curb or sidewalk" in name
+        or "sidewalk and curb" in code
         or "damage property" in name
         or "damaged property" in name
+        or "damaged public property" in name
+        or "damage property" in code
         or "water quality" in name
         or "waste of water" in name
         or "manhole" in combined
@@ -179,7 +197,10 @@ def normalize_category(
     # 3. Street & Sidewalk Cleaning
     if (
         "street and sidewalk cleaning" in name
+        or "street or sidewalk cleaning" in name
+        or "street and sidewalk cleaning" in code
         or "graffiti" in name
+        or "graffiti" in code
         or "illegal posting" in name
         or "litter receptacle" in name
     ):
@@ -188,9 +209,15 @@ def normalize_category(
     # 4. Blocked Sidewalks, Bikes & Curbs
     if (
         "blocked street" in name
+        or "blocked pedestrian" in name
+        or "blocked driveway" in name
+        or "illegal parking" in name
+        or "scooter and bike parking" in name
+        or "blocked street and sidewalk" in code
         or "shared spaces" in name
         or "curbside" in name
         or "parking enforcement" in name
+        or "parking enforcement" in code
         or "blocked_sidewalk" in subtype
         or "blocking_bicycle_lane" in subtype
     ):
@@ -198,6 +225,158 @@ def normalize_category(
 
     # 6. All Other 311 Issues
     return "other"
+
+
+def agency_from_service_code(service_code: str | None) -> str:
+    code = (service_code or "").strip()
+    if not code:
+        return "San Francisco 311"
+    parts = code.split(":")
+    prefix = parts[0].upper()
+    unit = parts[1].upper() if len(parts) > 1 else ""
+    if prefix == "PW":
+        mapping = {
+            "BSES": "PW - Street and Environmental Services",
+            "BSM": "PW - Street-Use & Mapping",
+            "BSSR": "PW - Street and Sewer Repair",
+            "BUF": "PW - Urban Forestry",
+        }
+        return mapping.get(unit, "DPW - Public Works")
+    if prefix == "MTA":
+        return f"MTA - {parts[1]}" if len(parts) > 1 and parts[1] else "SFMTA"
+    if prefix == "PUC":
+        return f"PUC - {parts[1]}" if len(parts) > 1 and parts[1] else "SFPUC"
+    if prefix == "RPD":
+        return "RPD - Recreation and Parks"
+    if prefix == "HSOC":
+        return "HSOC - Healthy Streets Operations"
+    if prefix == "CITY SERVICES":
+        return f"SF311 - {parts[2]}" if len(parts) > 2 and parts[2] else "San Francisco 311"
+    return "San Francisco 311"
+
+
+def utc_iso_to_sf_floating(value: str | None) -> str:
+    """Convert an Open311 UTC ISO timestamp (...Z) into SF local floating ISO."""
+    if not value:
+        return ""
+    text = str(value).strip()
+    if not text:
+        return ""
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            return compact_timestamp(text)
+        return dt.astimezone(SF_TZ).strftime("%Y-%m-%dT%H:%M:%S")
+    except ValueError:
+        return compact_timestamp(text)
+
+
+def convert_open311_record(rec: dict[str, Any]) -> dict[str, Any]:
+    """Convert a live Open311 v2 request into DataSF-compatible row shape (privacy-safe)."""
+    subtype = ""
+    details = rec.get("details")
+    if isinstance(details, dict):
+        for key, val in details.items():
+            low = str(key).lower()
+            if val and ("nature_of_request" in low or "nature" in low or "type_of_issue" in low):
+                subtype = str(val).strip()
+                break
+    if not subtype and isinstance(rec.get("attributes"), list):
+        for attr in rec["attributes"]:
+            if not isinstance(attr, dict):
+                continue
+            label = str(attr.get("label") or "").lower()
+            name = str(attr.get("name") or "").lower()
+            val = attr.get("value")
+            if val and ("nature" in label or "type of issue" in label or "nature" in name):
+                subtype = str(val).strip()
+                break
+
+    status_raw = str(rec.get("status") or "").strip().lower()
+    is_closed = status_raw == "closed"
+    upd_sf = utc_iso_to_sf_floating(rec.get("updated_datetime"))
+    service_code = str(rec.get("service_code") or "").strip()
+
+    return {
+        "service_request_id": rec.get("service_request_id"),
+        "requested_datetime": utc_iso_to_sf_floating(rec.get("requested_datetime")),
+        "closed_date": upd_sf if is_closed else "",
+        "updated_datetime": upd_sf,
+        "status_description": "Closed" if is_closed else "Open",
+        "status_notes": rec.get("status_notes") or "",
+        "agency_responsible": agency_from_service_code(service_code),
+        "service_name": rec.get("service_name") or "",
+        "service_subtype": subtype,
+        "service_details": "",
+        "service_code": service_code,
+        "address": rec.get("address") or "",
+        "supervisor_district": "",
+        "neighborhoods_sffind_boundaries": "",
+        "lat": rec.get("lat"),
+        "long": rec.get("long"),
+        "source": "SF311 Live",
+        "media_url": rec.get("media_url") or "",
+    }
+
+
+def sf_floating_to_utc_iso(value: str) -> str:
+    """Convert an SF local floating ISO timestamp into UTC ISO (...Z) for Open311 start_date."""
+    dt = datetime.fromisoformat(value).replace(tzinfo=SF_TZ)
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def fetch_live_open311_gap(
+    client: HttpClient,
+    *,
+    since_sf_iso: str,
+    cutoff_sf_iso: str,
+    max_pages: int = OPEN311_MAX_PAGES,
+    page_size: int = OPEN311_PAGE_SIZE,
+) -> list[dict[str, Any]]:
+    """Fetch real-time SF Open311 requests filed since DataSF's latest batch timestamp."""
+    records: list[dict[str, Any]] = []
+    start_date_utc = sf_floating_to_utc_iso(since_sf_iso) if since_sf_iso else ""
+
+    for page in range(1, max_pages + 1):
+        query_params: dict[str, str] = {
+            "extensions": "true",
+            "page_size": str(page_size),
+            "page": str(page),
+        }
+        if start_date_utc:
+            query_params["start_date"] = start_date_utc
+
+        url = f"{OPEN311_REQUESTS_URL}?{urllib.parse.urlencode(query_params)}"
+        batch = client.get_json(url)
+        if not isinstance(batch, list) or not batch:
+            break
+
+        kept = 0
+        newest_req = ""
+        oldest_req = ""
+        for raw in batch:
+            if not isinstance(raw, dict):
+                continue
+            converted = convert_open311_record(raw)
+            req_sf = str(converted.get("requested_datetime") or "")
+            if not req_sf or (cutoff_sf_iso and req_sf < cutoff_sf_iso):
+                continue
+            if not newest_req or req_sf > newest_req:
+                newest_req = req_sf
+            if not oldest_req or req_sf < oldest_req:
+                oldest_req = req_sf
+            records.append(converted)
+            kept += 1
+
+        print(
+            f"[ingest_311] Open311 page {page}: fetched {len(batch)} live rows "
+            f"(kept {kept}, range {oldest_req}..{newest_req})",
+            file=sys.stderr,
+        )
+        if len(batch) < page_size:
+            break
+
+    return records
 
 
 def compact_timestamp(value: str | None) -> str:
@@ -327,7 +506,8 @@ def build_snapshot(
         svc_name = rec.get("service_name")
         svc_sub = rec.get("service_subtype")
         svc_det = rec.get("service_details")
-        category = normalize_category(svc_name, svc_sub, svc_det)
+        svc_code = rec.get("service_code")
+        category = normalize_category(svc_name, svc_sub, svc_det, svc_code)
         category_counts[category] += 1
 
         nb = (
@@ -583,6 +763,45 @@ def run_sync(mode: str, output_dir: Path, now_utc: datetime | None = None) -> di
         cutoff_72h = compute_sf_cutoff(now, timedelta(hours=72))
         print(f"[ingest_311] Syncing 72h window (cutoff {cutoff_72h} America/Los_Angeles)...", file=sys.stderr)
         raw_72h = fetch_window_records(client, cutoff_iso=cutoff_72h, max_pages=MAX_PAGES_72H)
+        latest_datasf_ts = max(
+            (compact_timestamp(r.get("requested_datetime")) for r in raw_72h),
+            default="",
+        )
+        live_merged_count = 0
+        try:
+            live_rows = fetch_live_open311_gap(
+                client,
+                since_sf_iso=latest_datasf_ts,
+                cutoff_sf_iso=cutoff_72h,
+            )
+            if live_rows:
+                # Place live rows first so build_snapshot deduplication keeps fresher live state,
+                # while inheriting DataSF neighborhood & district when a case exists in both.
+                datasf_by_id = {
+                    str(r.get("service_request_id") or "").strip(): r for r in raw_72h
+                }
+                enriched_live: list[dict[str, Any]] = []
+                for lr in live_rows:
+                    rid = str(lr.get("service_request_id") or "").strip()
+                    existing = datasf_by_id.get(rid)
+                    if existing:
+                        merged_rec = dict(existing)
+                        merged_rec["status_description"] = lr["status_description"]
+                        merged_rec["updated_datetime"] = lr["updated_datetime"] or existing.get("updated_datetime")
+                        if lr["closed_date"]:
+                            merged_rec["closed_date"] = lr["closed_date"]
+                        if lr["status_notes"]:
+                            merged_rec["status_notes"] = lr["status_notes"]
+                        if lr["media_url"] and not existing.get("media_url"):
+                            merged_rec["media_url"] = lr["media_url"]
+                        enriched_live.append(merged_rec)
+                    else:
+                        enriched_live.append(lr)
+                        live_merged_count += 1
+                raw_72h = enriched_live + raw_72h
+        except Exception as exc:
+            print(f"[ingest_311] Warning: Open311 live merge skipped ({exc})", file=sys.stderr)
+
         snap_72h, stats_72h = build_snapshot(
             raw_72h,
             window_name="72h",
@@ -590,12 +809,16 @@ def run_sync(mode: str, output_dir: Path, now_utc: datetime | None = None) -> di
             generated_at_utc=generated_at_utc,
             include_media=True,
         )
+        # Keep rows sorted newest-first after merging live + DataSF feeds
+        snap_72h["rows"].sort(key=lambda row: row[1], reverse=True)
         size_72h = atomic_write_json(output_dir / "latest-72h.json", snap_72h)
         stats_72h["fileBytes"] = size_72h
+        stats_72h["liveMergedCount"] = live_merged_count
         windows_meta["72h"] = stats_72h
         print(
             f"[ingest_311] Wrote latest-72h.json: {stats_72h['count']} cases "
-            f"({size_72h / 1024:.1f} KiB, dropped {stats_72h['droppedInvalidCoords']} invalid coords)",
+            f"(+{live_merged_count} live Open311, {size_72h / 1024:.1f} KiB, "
+            f"dropped {stats_72h['droppedInvalidCoords']} invalid coords)",
             file=sys.stderr,
         )
 

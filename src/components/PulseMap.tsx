@@ -5,7 +5,7 @@ import maplibregl, { type GeoJSONSource, type Map as MapLibreMap } from "maplibr
 import { Compass, LocateFixed, Minus, Plus } from "lucide-react";
 import { CATEGORY_BY_ID, CATEGORY_LIST, formatSubtype } from "@/lib/categories";
 import { SF_DEFAULT_CENTER, SF_DEFAULT_ZOOM } from "@/lib/neighborhoods";
-import { formatRelativeAge } from "@/lib/time";
+import { formatCompactTimeDate, formatRelativeAge } from "@/lib/time";
 import type { ResolvedTheme } from "@/lib/theme";
 import type { Incident, MapVisualMode } from "@/lib/types";
 
@@ -30,6 +30,7 @@ export interface MapCameraCommand {
 
 interface PulseMapProps {
   incidents: Incident[];
+  nowMs: number;
   selectedIncident: Incident | null;
   onSelectIncident: (incident: Incident | null) => void;
   visualMode: MapVisualMode;
@@ -132,6 +133,7 @@ function buildCategoryColorExpression(theme: ResolvedTheme): maplibregl.Expressi
 
 export function PulseMap({
   incidents,
+  nowMs,
   selectedIncident,
   onSelectIncident,
   visualMode,
@@ -165,8 +167,8 @@ export function PulseMap({
   onSelectIncidentRef.current = onSelectIncident;
 
   const geojsonData = useMemo(
-    () => buildFeatureCollection(incidents, Date.now()),
-    [incidents],
+    () => buildFeatureCollection(incidents, nowMs),
+    [incidents, nowMs],
   );
   const geojsonRef = useRef(geojsonData);
   geojsonRef.current = geojsonData;
@@ -660,7 +662,7 @@ export function PulseMap({
           <div className="mt-0.5 truncate" style={{ color: "var(--text-secondary)" }}>
             {hoverTooltip.incident.address || hoverTooltip.incident.neighborhood || "San Francisco"}
           </div>
-          <div className="mt-1 flex items-center gap-2 text-[11px]" style={{ color: "var(--text-secondary)" }}>
+          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]" style={{ color: "var(--text-secondary)" }}>
             <span
               className={
                 hoverTooltip.incident.status === "Open"
@@ -671,7 +673,10 @@ export function PulseMap({
               {hoverTooltip.incident.status}
             </span>
             <span>·</span>
-            <span>{formatRelativeAge(hoverTooltip.incident.requestedEpochMs)}</span>
+            <span>Posted {formatRelativeAge(hoverTooltip.incident.requestedEpochMs, nowMs)}</span>
+          </div>
+          <div className="mt-0.5 text-[10px]" style={{ color: "var(--text-secondary)" }}>
+            {formatCompactTimeDate(hoverTooltip.incident.requestedEpochMs)} PT
           </div>
         </div>
       ) : null}

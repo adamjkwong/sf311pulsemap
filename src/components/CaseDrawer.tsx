@@ -15,16 +15,17 @@ import {
 import { CATEGORY_BY_ID, formatSubtype, shortAgencyCode } from "@/lib/categories";
 import { fetchSingleCaseById } from "@/lib/data";
 import { SF311_TRACK_CASE_URL } from "@/lib/sfgov";
-import { formatRelativeAge, formatSfDateTime } from "@/lib/time";
+import { formatPostedAtLine, formatRelativeAge } from "@/lib/time";
 import type { Incident } from "@/lib/types";
 
 interface CaseDrawerProps {
   incident: Incident | null;
+  nowMs: number;
   onClose: () => void;
   onNotify: (message: string) => void;
 }
 
-export function CaseDrawer({ incident, onClose, onNotify }: CaseDrawerProps) {
+export function CaseDrawer({ incident, nowMs, onClose, onNotify }: CaseDrawerProps) {
   const [copiedId, setCopiedId] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);
   const [resolvedMediaUrl, setResolvedMediaUrl] = useState<string>("");
@@ -79,7 +80,7 @@ export function CaseDrawer({ incident, onClose, onNotify }: CaseDrawerProps) {
   const catMeta = CATEGORY_BY_ID[incident.category];
   const subtypeLabel = formatSubtype(incident.serviceSubtype);
   const agencyBadge = shortAgencyCode(incident.agency);
-  const isDirectImage = /\.(jpe?g|png|webp|gif)(\?|$)/i.test(resolvedMediaUrl);
+  const isDirectImage = /\.(jpe?g|png|webp|gif)(\?|#|$)/i.test(resolvedMediaUrl);
 
   const handleCopyId = async () => {
     try {
@@ -197,7 +198,7 @@ export function CaseDrawer({ incident, onClose, onNotify }: CaseDrawerProps) {
 
       {/* Scrollable Body */}
       <div className="thin-scrollbar min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 text-sm">
-        {/* Opened Age + Timestamp */}
+        {/* Posted Relative Age + Exact Time & Date */}
         <div
           className="flex items-start gap-3 rounded-xl border p-3"
           style={{
@@ -207,19 +208,27 @@ export function CaseDrawer({ incident, onClose, onNotify }: CaseDrawerProps) {
         >
           <Clock className="mt-0.5 h-4 w-4 shrink-0 text-orange-500" aria-hidden="true" />
           <div className="min-w-0 flex-1">
-            <div className="font-semibold">
-              Opened {formatRelativeAge(incident.requestedEpochMs)}
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold">
+                Posted {formatRelativeAge(incident.requestedEpochMs, nowMs)}
+              </span>
+              {incident.isLive || incident.source === "SF311 Live" ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
+                  Live Feed
+                </span>
+              ) : null}
             </div>
             <div className="mt-0.5 text-xs" style={{ color: "var(--text-secondary)" }}>
-              {formatSfDateTime(incident.requestedAt)}
+              Posted at {formatPostedAtLine(incident.requestedEpochMs || incident.requestedAt)}
             </div>
             {incident.closedAt ? (
               <div className="mt-1 text-xs text-emerald-700 dark:text-emerald-400">
-                Closed {formatSfDateTime(incident.closedAt)}
+                Closed at {formatPostedAtLine(incident.closedAt)}
               </div>
-            ) : incident.updatedAt ? (
+            ) : incident.updatedAt && incident.updatedAt !== incident.requestedAt ? (
               <div className="mt-1 text-xs" style={{ color: "var(--text-secondary)" }}>
-                Last updated {formatSfDateTime(incident.updatedAt)}
+                Updated at {formatPostedAtLine(incident.updatedAt)}
               </div>
             ) : null}
           </div>

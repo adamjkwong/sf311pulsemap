@@ -32,6 +32,7 @@ export interface Incident {
   source: string;
   category: CategoryId;
   mediaUrl: string;
+  isLive?: boolean;
 }
 
 export type SnapshotRow = [
@@ -81,6 +82,7 @@ export interface WindowMeta {
   latestRequestedDatetime: string | null;
   syncedAt: string;
   fileBytes?: number;
+  liveMergedCount?: number;
   categoryCounts: Record<CategoryId, number>;
 }
 

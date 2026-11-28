@@ -238,6 +238,40 @@ class TestSnapshotBuilderAndHelpers(unittest.TestCase):
         self.assertEqual(calls["n"], 2)
         self.assertEqual(sleeps, [1.0])
 
+    def test_open311_conversion_strips_sensitive_details_and_converts_utc(self) -> None:
+        raw_open311 = {
+            "service_request_id": "202000361944",
+            "status": "closed",
+            "status_notes": "Case Resolved",
+            "service_name": "Blocked driveway and illegal parking",
+            "service_code": "MTA:Parking Enforcement:General Enforcement",
+            "requested_datetime": "2026-11-28T03:07:07Z",
+            "updated_datetime": "2026-11-28T03:35:48Z",
+            "address": "1234 Jackson St",
+            "lat": 37.79501,
+            "long": -122.41549,
+            "details": {
+                "oform.cs_block_street_sidewalk.Nature_of_request": "blocking_driveway_cite_only",
+                "oform.cs_block_street_sidewalk.txt_LicensePlateNumber": "SECRETPLATE",
+            },
+        }
+        converted = ingest_311.convert_open311_record(raw_open311)
+        self.assertEqual(converted["requested_datetime"], "2026-11-27T19:07:07")
+        self.assertEqual(converted["closed_date"], "2026-11-27T19:35:48")
+        self.assertEqual(converted["status_description"], "Closed")
+        self.assertEqual(converted["service_subtype"], "blocking_driveway_cite_only")
+        self.assertEqual(converted["agency_responsible"], "MTA - Parking Enforcement")
+        self.assertNotIn("SECRETPLATE", json.dumps(converted))
+        self.assertEqual(
+            ingest_311.normalize_category(
+                converted["service_name"],
+                converted["service_subtype"],
+                converted["service_details"],
+                converted["service_code"],
+            ),
+            "blocked_curbs",
+        )
+
     def test_atomic_write_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "nested" / "meta.json"

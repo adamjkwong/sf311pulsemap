@@ -10,7 +10,7 @@ export interface SfGovIntakeLink {
 export const SF311_TRACK_CASE_URL = "https://sf311.org/track-case";
 
 export const BUY_ME_A_COFFEE_URL =
-  process.env.NEXT_PUBLIC_BUYMEACOFFEE_URL?.trim() || "https://buymeacoffee.com/";
+  process.env.NEXT_PUBLIC_BUYMEACOFFEE_URL?.trim() || "https://buymeacoffee.com/coffeebytefin";
 
 export const SF_GOV_INTAKE_LINKS: readonly SfGovIntakeLink[] = [
   {

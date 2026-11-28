@@ -18,6 +18,32 @@ const sfDisplayFormatter = new Intl.DateTimeFormat("en-US", {
   timeZoneName: "short",
 });
 
+const sfTimeOnlyFormatter = new Intl.DateTimeFormat("en-US", {
+  timeZone: SF_TIME_ZONE,
+  hour: "numeric",
+  minute: "2-digit",
+  timeZoneName: "short",
+});
+
+const sfShortTimeFormatter = new Intl.DateTimeFormat("en-US", {
+  timeZone: SF_TIME_ZONE,
+  hour: "numeric",
+  minute: "2-digit",
+});
+
+const sfDateOnlyFormatter = new Intl.DateTimeFormat("en-US", {
+  timeZone: SF_TIME_ZONE,
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+});
+
+const sfShortDateFormatter = new Intl.DateTimeFormat("en-US", {
+  timeZone: SF_TIME_ZONE,
+  month: "short",
+  day: "numeric",
+});
+
 const sfPartsFormatter = new Intl.DateTimeFormat("en-CA", {
   timeZone: SF_TIME_ZONE,
   year: "numeric",
@@ -99,19 +125,43 @@ export function formatSfDateTime(value: string | number | null | undefined): str
   return sfDisplayFormatter.format(new Date(ms));
 }
 
+/**
+ * Formats an exact readable timestamp line: "7:21 PM PST on Nov 27, 2026".
+ */
+export function formatPostedAtLine(value: string | number | null | undefined): string {
+  if (!value) return "—";
+  const ms = typeof value === "number" ? value : parseSfFloatingTimestamp(value);
+  if (!ms) return "—";
+  const date = new Date(ms);
+  return `${sfTimeOnlyFormatter.format(date)} on ${sfDateOnlyFormatter.format(date)}`;
+}
+
+/**
+ * Formats a compact time/date pair for tooltips & live list rows: "7:21 PM · Nov 27".
+ */
+export function formatCompactTimeDate(value: string | number | null | undefined): string {
+  if (!value) return "—";
+  const ms = typeof value === "number" ? value : parseSfFloatingTimestamp(value);
+  if (!ms) return "—";
+  const date = new Date(ms);
+  return `${sfShortTimeFormatter.format(date)} · ${sfShortDateFormatter.format(date)}`;
+}
+
 export function formatRelativeAge(epochMs: number, nowMs: number = Date.now()): string {
-  if (!epochMs) return "Unknown time";
+  if (!epochMs) return "unknown time";
   const diffSeconds = Math.round((epochMs - nowMs) / 1000);
   const absSeconds = Math.abs(diffSeconds);
 
-  if (absSeconds < 60) {
+  if (absSeconds < 45) {
     return "just now";
   }
   if (absSeconds < 3600) {
-    return relativeTimeFormatter.format(Math.round(diffSeconds / 60), "minute");
+    const mins = Math.max(1, Math.round(absSeconds / 60));
+    return relativeTimeFormatter.format(diffSeconds < 0 ? -mins : mins, "minute");
   }
   if (absSeconds < 86_400) {
-    return relativeTimeFormatter.format(Math.round(diffSeconds / 3600), "hour");
+    const hrs = Math.max(1, Math.round(absSeconds / 3600));
+    return relativeTimeFormatter.format(diffSeconds < 0 ? -hrs : hrs, "hour");
   }
   if (absSeconds < 86_400 * 30) {
     return relativeTimeFormatter.format(Math.round(diffSeconds / 86_400), "day");
