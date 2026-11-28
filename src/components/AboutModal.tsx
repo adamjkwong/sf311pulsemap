@@ -1,8 +1,9 @@
 "use client";
 
-import { ArrowUpRight, Coffee, Database, Layers, Radio, RefreshCw } from "lucide-react";
+import { useState } from "react";
+import { ArrowUpRight, Check, Coffee, Copy, Database, Layers, Mail, Radio, RefreshCw } from "lucide-react";
 import { CATEGORY_LIST } from "@/lib/categories";
-import { BUY_ME_A_COFFEE_URL } from "@/lib/sfgov";
+import { BUY_ME_A_COFFEE_URL, FEEDBACK_EMAIL, FEEDBACK_MAILTO_URL } from "@/lib/sfgov";
 import { formatPostedAtLine, formatRelativeAge, formatRelativeSync, formatSfDateTime } from "@/lib/time";
 import type { SyncMeta } from "@/lib/types";
 import { ModalDialog } from "./ModalDialog";
@@ -30,6 +31,17 @@ export function AboutModal({
 }: AboutModalProps) {
   const win72 = meta?.windows?.["72h"];
   const win30 = meta?.windows?.["30d"];
+  const [copiedEmail, setCopiedEmail] = useState(false);
+
+  const handleCopyFeedbackEmail = async () => {
+    try {
+      await navigator.clipboard.writeText(FEEDBACK_EMAIL);
+      setCopiedEmail(true);
+      window.setTimeout(() => setCopiedEmail(false), 1800);
+    } catch {
+      // Clipboard blocked
+    }
+  };
 
   return (
     <ModalDialog
@@ -166,7 +178,7 @@ export function AboutModal({
           </ul>
         </section>
 
-        {/* Open Data & Support */}
+        {/* Feedback & Support (Nurty Labs Standard Pair) */}
         <section
           aria-labelledby="support-heading"
           className="rounded-xl border p-4"
@@ -175,25 +187,59 @@ export function AboutModal({
             backgroundColor: "var(--surface-subtle)",
           }}
         >
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-3">
             <div>
               <h2 id="support-heading" className="font-display text-sm font-semibold">
-                Independent &amp; Open-Source
+                Built by Nurty Labs · Open-Source &amp; Free
               </h2>
               <p className="mt-0.5 text-xs" style={{ color: "var(--text-secondary)" }}>
-                Free civic tooling built with Next.js, MapLibre GL, and DataSF public data.
+                Spotted a bug, want a new SF neighborhood filter, or enjoy using this map?
               </p>
             </div>
-            <a
-              href={BUY_ME_A_COFFEE_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="touch-target inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-amber-400 px-3.5 py-2 text-xs font-semibold text-slate-950 shadow-sm transition hover:bg-amber-300"
-            >
-              <Coffee className="h-3.5 w-3.5" aria-hidden="true" />
-              Buy Me a Coffee
-              <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </a>
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href={FEEDBACK_MAILTO_URL}
+                className="touch-target inline-flex items-center justify-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition hover:opacity-85"
+                style={{
+                  borderColor: "var(--border-strong)",
+                  backgroundColor: "var(--surface-solid)",
+                }}
+              >
+                <Mail className="h-3.5 w-3.5 text-orange-500" aria-hidden="true" />
+                Send Feedback
+              </a>
+
+              <a
+                href={BUY_ME_A_COFFEE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="touch-target inline-flex items-center justify-center gap-2 rounded-xl bg-amber-400 px-3.5 py-2 text-xs font-semibold text-slate-950 shadow-sm transition hover:bg-amber-300"
+              >
+                <Coffee className="h-3.5 w-3.5" aria-hidden="true" />
+                Buy Me a Coffee
+                <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </a>
+
+              <button
+                type="button"
+                onClick={handleCopyFeedbackEmail}
+                title={`Copy ${FEEDBACK_EMAIL}`}
+                className="ml-auto inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-medium transition hover:opacity-80"
+                style={{ color: "var(--text-secondary)" }}
+              >
+                {copiedEmail ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-emerald-500" aria-hidden="true" />
+                    Copied email
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                    Copy email
+                  </>
+                )}
+              </button>
+            </div>
           </div>
           <div
             className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 border-t pt-2.5 text-[11px]"
@@ -204,7 +250,7 @@ export function AboutModal({
           >
             <span className="inline-flex items-center gap-1">
               <Database className="h-3 w-3" aria-hidden="true" />
-              Dataset: DataSF vw6y-z8j6 (PDDL)
+              Data: SF Open311 + DataSF vw6y-z8j6 (PDDL)
             </span>
             <span>Basemap: CARTO Positron &amp; Dark Matter / OSM</span>
           </div>

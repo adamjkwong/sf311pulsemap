@@ -6,6 +6,7 @@ import {
   BarChart3,
   Coffee,
   Info,
+  Mail,
   Moon,
   PlusCircle,
   RefreshCw,
@@ -20,7 +21,7 @@ import {
 } from "@/lib/data";
 import { SF_DEFAULT_CENTER, SF_DEFAULT_ZOOM } from "@/lib/neighborhoods";
 import { fetchLiveOpen311Recent, mergeLiveIncidents } from "@/lib/open311";
-import { BUY_ME_A_COFFEE_URL } from "@/lib/sfgov";
+import { BUY_ME_A_COFFEE_URL, FEEDBACK_MAILTO_URL } from "@/lib/sfgov";
 import {
   applyColorSchemeMeta,
   getStoredScheme,
@@ -80,6 +81,7 @@ export function PulseApp() {
   const [timeWindow, setTimeWindow] = useState<TimeWindow>("72h");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("open");
   const [visualMode, setVisualMode] = useState<MapVisualMode>("pins");
+  const [photosOnly, setPhotosOnly] = useState(false);
   const [activeCategories, setActiveCategories] = useState<Set<CategoryId>>(
     () => new Set(ALL_CATEGORY_SET),
   );
@@ -430,7 +432,22 @@ export function PulseApp() {
     nowMs,
   ]);
 
-  // Compute live counts per category for the current time + status window
+  // Count how many cases in the active time + status window include submitted photos
+  const photoAvailableCount = useMemo(() => {
+    let count = 0;
+    for (let i = 0; i < timeAndStatusFiltered.length; i++) {
+      if (timeAndStatusFiltered[i].mediaUrl) count++;
+    }
+    return count;
+  }, [timeAndStatusFiltered]);
+
+  // Apply optional Photos Only filter before counting categories
+  const photoScopedIncidents = useMemo(() => {
+    if (!photosOnly) return timeAndStatusFiltered;
+    return timeAndStatusFiltered.filter((item) => Boolean(item.mediaUrl));
+  }, [timeAndStatusFiltered, photosOnly]);
+
+  // Compute live counts per category for the current time + status + photo filter
   const categoryCounts = useMemo(() => {
     const counts: Record<CategoryId, number> = {
       abandoned_vehicles: 0,
@@ -440,39 +457,44 @@ export function PulseApp() {
       trees_lights: 0,
       other: 0,
     };
-    for (let i = 0; i < timeAndStatusFiltered.length; i++) {
-      counts[timeAndStatusFiltered[i].category]++;
+    for (let i = 0; i < photoScopedIncidents.length; i++) {
+      counts[photoScopedIncidents[i].category]++;
     }
     return counts;
-  }, [timeAndStatusFiltered]);
+  }, [photoScopedIncidents]);
 
-  // Apply category filter
+  // Apply category checkbox filter
   const visibleIncidents = useMemo(() => {
+    if (activeCategories.size === 0) return [];
     if (activeCategories.size === CATEGORY_KEYS.length) {
-      return timeAndStatusFiltered;
+      return photoScopedIncidents;
     }
-    return timeAndStatusFiltered.filter((item) => activeCategories.has(item.category));
-  }, [timeAndStatusFiltered, activeCategories]);
+    return photoScopedIncidents.filter((item) => activeCategories.has(item.category));
+  }, [photoScopedIncidents, activeCategories]);
 
+  // Intuitive standard checkbox toggle: clicking a checked category unchecks it, clicking unchecked checks it
   const handleToggleCategory = useCallback((id: CategoryId) => {
     setActiveCategories((prev) => {
-      // If all are currently selected, clicking one focuses directly on that category for fast filtering
-      if (prev.size === ALL_CATEGORY_SET.size) {
-        return new Set([id]);
-      }
       const next = new Set(prev);
       if (next.has(id)) {
         next.delete(id);
-        // Never leave zero categories selected — snap back to All
-        return next.size === 0 ? new Set(ALL_CATEGORY_SET) : next;
+      } else {
+        next.add(id);
       }
-      next.add(id);
       return next;
     });
   }, []);
 
+  const handleSoloCategory = useCallback((id: CategoryId) => {
+    setActiveCategories(new Set([id]));
+  }, []);
+
   const handleSelectAllCategories = useCallback(() => {
     setActiveCategories(new Set(ALL_CATEGORY_SET));
+  }, []);
+
+  const handleClearCategories = useCallback(() => {
+    setActiveCategories(new Set());
   }, []);
 
   const handleToggleTheme = useCallback(() => {
@@ -677,7 +699,20 @@ export function PulseApp() {
               <Info className="h-4 w-4" aria-hidden="true" />
             </button>
 
-            {/* Subtle Buy Me a Coffee Support Link */}
+            {/* One-Click Send Feedback (Nurty Labs Standard CTA) */}
+            <a
+              href={FEEDBACK_MAILTO_URL}
+              title="Send feedback or report a bug via email"
+              aria-label="Send Feedback"
+              className="touch-target hidden items-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-medium transition hover:bg-black/5 dark:hover:bg-white/10 lg:inline-flex"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              <Mail className="h-3.5 w-3.5 text-orange-500" aria-hidden="true" />
+              <span className="hidden xl:inline">Send Feedback</span>
+              <span className="xl:hidden">Feedback</span>
+            </a>
+
+            {/* One-Click Buy Me a Coffee Support Link (Nurty Labs Standard CTA) */}
             <a
               href={BUY_ME_A_COFFEE_URL}
               target="_blank"
@@ -688,7 +723,7 @@ export function PulseApp() {
             >
               <Coffee className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
               <span className="hidden xl:inline">Buy Me a Coffee</span>
-              <span className="xl:hidden">Support</span>
+              <span className="xl:hidden">Coffee</span>
             </a>
           </nav>
         </header>
@@ -702,9 +737,14 @@ export function PulseApp() {
             onStatusFilterChange={setStatusFilter}
             visualMode={visualMode}
             onVisualModeChange={setVisualMode}
+            photosOnly={photosOnly}
+            onPhotosOnlyChange={setPhotosOnly}
+            photoAvailableCount={photoAvailableCount}
             activeCategories={activeCategories}
             onToggleCategory={handleToggleCategory}
+            onSoloCategory={handleSoloCategory}
             onSelectAllCategories={handleSelectAllCategories}
+            onClearCategories={handleClearCategories}
             categoryCounts={categoryCounts}
             totalVisibleCount={visibleIncidents.length}
             loadingData={loadingData}

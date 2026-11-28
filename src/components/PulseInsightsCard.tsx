@@ -1,11 +1,15 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { BarChart3, Clock, MapPin, Radio, X } from "lucide-react";
+import { BarChart3, Camera, Clock, MapPin, Radio, X } from "lucide-react";
 import { CATEGORY_BY_ID, CATEGORY_LIST, formatSubtype } from "@/lib/categories";
 import { SF_NEIGHBORHOODS } from "@/lib/neighborhoods";
 import { formatCompactTimeDate, formatRelativeAge } from "@/lib/time";
 import type { CategoryId, Incident } from "@/lib/types";
+
+function isPreviewablePhoto(url: string): boolean {
+  return Boolean(url) && /\.(jpe?g|png|webp|gif)(\?|#|$)/i.test(url);
+}
 
 interface PulseInsightsCardProps {
   open: boolean;
@@ -170,27 +174,53 @@ export function PulseInsightsCard({
             {stats.newestCases.map((item) => {
               const cat = CATEGORY_BY_ID[item.category];
               const title = formatSubtype(item.serviceSubtype) || item.serviceName || "311 Report";
+              const hasThumb = isPreviewablePhoto(item.mediaUrl);
               return (
                 <li key={item.id}>
                   <button
                     type="button"
                     onClick={() => onSelectIncident(item)}
-                    className="flex w-full items-start gap-2 rounded-xl border p-2 text-left transition hover:bg-black/5 dark:hover:bg-white/10"
+                    className="flex w-full items-start gap-2.5 rounded-xl border p-2 text-left transition hover:bg-black/5 dark:hover:bg-white/10"
                     style={{ borderColor: "var(--border-subtle)" }}
                   >
-                    <span
-                      className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full"
-                      style={{ backgroundColor: cat.color }}
-                      aria-hidden="true"
-                    />
+                    {hasThumb ? (
+                      <span className="relative h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-black/10 bg-slate-200 dark:border-white/10 dark:bg-slate-800">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={item.mediaUrl}
+                          alt=""
+                          loading="lazy"
+                          onError={(e) => {
+                            e.currentTarget.style.display = "none";
+                          }}
+                          className="h-full w-full object-cover"
+                        />
+                        <span
+                          className="absolute bottom-1 left-1 h-2 w-2 rounded-full ring-2 ring-white dark:ring-slate-900"
+                          style={{ backgroundColor: cat.color }}
+                          aria-hidden="true"
+                        />
+                      </span>
+                    ) : (
+                      <span
+                        className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: cat.color }}
+                        aria-hidden="true"
+                      />
+                    )}
                     <span className="min-w-0 flex-1">
-                      <span className="flex items-center justify-between gap-2">
+                      <span className="flex items-center justify-between gap-1.5">
                         <span className="truncate font-semibold">{title}</span>
-                        {item.isLive || item.source === "SF311 Live" ? (
-                          <span className="shrink-0 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold uppercase text-emerald-700 dark:text-emerald-300">
-                            Live
-                          </span>
-                        ) : null}
+                        <span className="flex shrink-0 items-center gap-1">
+                          {item.mediaUrl && !hasThumb ? (
+                            <Camera className="h-3 w-3 text-orange-500" aria-hidden="true" />
+                          ) : null}
+                          {item.isLive || item.source === "SF311 Live" ? (
+                            <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold uppercase text-emerald-700 dark:text-emerald-300">
+                              Live
+                            </span>
+                          ) : null}
+                        </span>
                       </span>
                       <span
                         className="mt-0.5 block truncate text-[11px]"

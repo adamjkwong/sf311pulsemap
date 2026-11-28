@@ -317,7 +317,7 @@ export function CaseDrawer({ incident, nowMs, onClose, onNotify }: CaseDrawerPro
                   alt={`Submitted photo for SF 311 case ${incident.id}`}
                   loading="lazy"
                   onError={() => setImageFailed(true)}
-                  className="max-h-44 w-full object-cover transition group-hover:scale-[1.02]"
+                  className="max-h-56 w-full bg-slate-200 object-cover transition group-hover:scale-[1.02] dark:bg-slate-800"
                 />
                 <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-full bg-black/70 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur-sm">
                   <Camera className="h-3 w-3" aria-hidden="true" />

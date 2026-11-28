@@ -12,6 +12,16 @@ export const SF311_TRACK_CASE_URL = "https://sf311.org/track-case";
 export const BUY_ME_A_COFFEE_URL =
   process.env.NEXT_PUBLIC_BUYMEACOFFEE_URL?.trim() || "https://buymeacoffee.com/coffeebytefin";
 
+export const FEEDBACK_EMAIL =
+  process.env.NEXT_PUBLIC_FEEDBACK_EMAIL?.trim() ||
+  "nurtylabs+311project+support+feedback@gmail.com";
+
+export const FEEDBACK_MAILTO_URL = `mailto:${FEEDBACK_EMAIL}?subject=${encodeURIComponent(
+  "SF 311 Pulse Map — Feedback & Support",
+)}&body=${encodeURIComponent(
+  "Hi Nurty Labs,\n\nHere's my feedback / bug report / feature idea for SF 311 Pulse Map:\n\n",
+)}`;
+
 export const SF_GOV_INTAKE_LINKS: readonly SfGovIntakeLink[] = [
   {
     id: "abandoned-vehicle",

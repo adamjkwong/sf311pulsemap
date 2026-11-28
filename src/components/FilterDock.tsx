@@ -3,6 +3,8 @@
 import { useState } from "react";
 import {
   Calendar,
+  Camera,
+  Check,
   Flame,
   Loader2,
   MapPin,
@@ -21,9 +23,14 @@ interface FilterDockProps {
   onStatusFilterChange: (next: StatusFilter) => void;
   visualMode: MapVisualMode;
   onVisualModeChange: (next: MapVisualMode) => void;
+  photosOnly: boolean;
+  onPhotosOnlyChange: (next: boolean) => void;
+  photoAvailableCount: number;
   activeCategories: Set<CategoryId>;
   onToggleCategory: (id: CategoryId) => void;
+  onSoloCategory: (id: CategoryId) => void;
   onSelectAllCategories: () => void;
+  onClearCategories: () => void;
   categoryCounts: Record<CategoryId, number>;
   totalVisibleCount: number;
   loadingData: boolean;
@@ -48,9 +55,14 @@ export function FilterDock({
   onStatusFilterChange,
   visualMode,
   onVisualModeChange,
+  photosOnly,
+  onPhotosOnlyChange,
+  photoAvailableCount,
   activeCategories,
   onToggleCategory,
+  onSoloCategory,
   onSelectAllCategories,
+  onClearCategories,
   categoryCounts,
   totalVisibleCount,
   loadingData,
@@ -64,6 +76,7 @@ export function FilterDock({
   const [draftEnd, setDraftEnd] = useState(customEnd);
 
   const allSelected = activeCategories.size === ALL_CATEGORY_SET.size;
+  const noneSelected = activeCategories.size === 0;
   const todaySf = toSfDateInputValue(new Date());
 
   const applyPresetDays = (days: number) => {
@@ -138,7 +151,11 @@ export function FilterDock({
         disabled={loadingData}
         className="touch-target inline-flex items-center gap-1.5 rounded-lg bg-orange-600 px-3 py-1.5 font-semibold text-white transition hover:bg-orange-500 disabled:opacity-60"
       >
-        {loadingData ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <Calendar className="h-3.5 w-3.5" aria-hidden="true" />}
+        {loadingData ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+        ) : (
+          <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
+        )}
         Query DataSF
       </button>
 
@@ -166,7 +183,8 @@ export function FilterDock({
 
       {liveTruncated ? (
         <p className="w-full text-[11px] text-amber-600 dark:text-amber-400">
-          Showing the newest 15,000 cases in this range for smooth map rendering. Narrow dates to see every single report.
+          Showing the newest 15,000 cases in this range for smooth map rendering. Narrow dates to see
+          every single report.
         </p>
       ) : null}
     </form>
@@ -174,7 +192,7 @@ export function FilterDock({
 
   return (
     <div className="pointer-events-none flex flex-col gap-2">
-      {/* Desktop Controls Row: Time Window + Status + Map Mode + Count */}
+      {/* Desktop Controls Row: Time Window + Status + Photos Only + Map Mode + Count */}
       <div className="pointer-events-auto hidden flex-wrap items-center gap-2 md:flex">
         {/* Time Window Segmented Control */}
         <div
@@ -268,6 +286,42 @@ export function FilterDock({
           </button>
         </div>
 
+        {/* Photos Only Filter Checkbox Pill */}
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={photosOnly}
+          onClick={() => onPhotosOnlyChange(!photosOnly)}
+          title="Only show cases with live submitted street photos"
+          className={`glass-surface inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium transition ${
+            photosOnly
+              ? "ring-2 ring-orange-500/80"
+              : "hover:bg-black/5 dark:hover:bg-white/10"
+          }`}
+        >
+          <span
+            className={`inline-flex h-4 w-4 items-center justify-center rounded border transition ${
+              photosOnly
+                ? "border-orange-500 bg-orange-500 text-white"
+                : "border-slate-400/70 bg-transparent"
+            }`}
+            aria-hidden="true"
+          >
+            {photosOnly ? <Check className="h-3 w-3 stroke-[3]" /> : null}
+          </span>
+          <Camera className="h-3.5 w-3.5 text-orange-500" aria-hidden="true" />
+          <span>Photos</span>
+          <span
+            className="font-mono-code rounded-full px-1.5 py-0.5 text-[10px]"
+            style={{
+              backgroundColor: "var(--surface-subtle)",
+              color: "var(--text-secondary)",
+            }}
+          >
+            {photoAvailableCount.toLocaleString()}
+          </span>
+        </button>
+
         {/* Live Visible Count Pill */}
         <div className="glass-surface inline-flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-medium">
           {loadingData ? (
@@ -306,9 +360,22 @@ export function FilterDock({
 
         <button
           type="button"
+          role="checkbox"
+          aria-checked={photosOnly}
+          onClick={() => onPhotosOnlyChange(!photosOnly)}
+          className={`glass-surface touch-target inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium ${
+            photosOnly ? "ring-2 ring-orange-500/80" : ""
+          }`}
+        >
+          <Camera className="h-3.5 w-3.5 text-orange-500" aria-hidden="true" />
+          <span>Photos</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => onVisualModeChange(visualMode === "pins" ? "heatmap" : "pins")}
           aria-pressed={visualMode === "heatmap"}
-          className="glass-surface touch-target inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium"
+          className="glass-surface touch-target inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium"
         >
           {visualMode === "pins" ? (
             <>
@@ -338,7 +405,10 @@ export function FilterDock({
       {mobilePanelOpen ? (
         <div className="glass-surface pointer-events-auto space-y-3 rounded-2xl p-3.5 text-xs md:hidden">
           <div className="flex items-center justify-between">
-            <span className="font-display text-xs font-semibold uppercase tracking-wide" style={{ color: "var(--text-secondary)" }}>
+            <span
+              className="font-display text-xs font-semibold uppercase tracking-wide"
+              style={{ color: "var(--text-secondary)" }}
+            >
               Time Window &amp; Status
             </span>
             <button
@@ -412,65 +482,131 @@ export function FilterDock({
         <div className="pointer-events-auto hidden md:block">{renderCustomRangeForm("desktop")}</div>
       ) : null}
 
-      {/* Category Filter Pills Rail (scrollable on mobile, wrapping cleanly on desktop) */}
+      {/* Intuitive Checkmark Category Filter Rail */}
       <div
         className="no-scrollbar pointer-events-auto flex items-center gap-1.5 overflow-x-auto pb-0.5 md:flex-wrap"
         role="group"
-        aria-label="Filter by 311 issue category"
+        aria-label="Check or uncheck 311 issue categories"
       >
-        <button
-          type="button"
-          aria-pressed={allSelected}
-          onClick={onSelectAllCategories}
-          className={`glass-surface shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold transition ${
-            allSelected
-              ? "ring-2 ring-orange-500/80"
-              : "opacity-80 hover:opacity-100"
-          }`}
-        >
-          All Issues
-        </button>
-
-        {CATEGORY_LIST.map((cat) => {
-          const active = activeCategories.has(cat.id);
-          const count = categoryCounts[cat.id] ?? 0;
-          return (
+        {/* Quick Select All / Clear Control */}
+        <div className="glass-surface inline-flex shrink-0 items-center rounded-full p-0.5 text-xs font-semibold">
+          <button
+            type="button"
+            onClick={onSelectAllCategories}
+            aria-pressed={allSelected}
+            className={`rounded-full px-2.5 py-1 transition ${
+              allSelected
+                ? "bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-950"
+                : "hover:bg-black/5 dark:hover:bg-white/10"
+            }`}
+          >
+            All ({activeCategories.size}/{ALL_CATEGORY_SET.size})
+          </button>
+          {!noneSelected ? (
             <button
-              key={cat.id}
               type="button"
-              aria-pressed={active}
-              onClick={() => onToggleCategory(cat.id)}
-              title={`${cat.label}: ${cat.examples}`}
-              className={`glass-surface inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-medium transition ${
-                active ? "opacity-100" : "opacity-45 grayscale hover:opacity-75"
+              onClick={onClearCategories}
+              title="Uncheck all categories so you can pick just one or two"
+              className="rounded-full px-2 py-1 text-[11px] font-medium opacity-75 transition hover:bg-black/5 hover:opacity-100 dark:hover:bg-white/10"
+            >
+              Clear
+            </button>
+          ) : null}
+        </div>
+
+        {/* Category Checkbox Pills + Desktop Hover "Only" */}
+        {CATEGORY_LIST.map((cat) => {
+          const checked = activeCategories.has(cat.id);
+          const count = categoryCounts[cat.id] ?? 0;
+          const isSolo = checked && activeCategories.size === 1;
+
+          return (
+            <div
+              key={cat.id}
+              className={`group glass-surface inline-flex shrink-0 items-center rounded-full transition ${
+                checked ? "opacity-100" : "opacity-60 hover:opacity-90"
               }`}
               style={
-                active
+                checked
                   ? {
-                      borderColor: `color-mix(in srgb, ${cat.color} 55%, var(--border-subtle))`,
+                      borderColor: `color-mix(in srgb, ${cat.color} 60%, var(--border-subtle))`,
+                      backgroundColor: `color-mix(in srgb, ${cat.color} 11%, var(--surface-elevated))`,
                     }
                   : undefined
               }
             >
-              <span
-                className="h-2.5 w-2.5 shrink-0 rounded-full"
-                style={{ backgroundColor: cat.color }}
-                aria-hidden="true"
-              />
-              <span>{cat.shortLabel}</span>
-              <span
-                className="font-mono-code rounded-full px-1.5 py-0.5 text-[10px]"
-                style={{
-                  backgroundColor: "var(--surface-subtle)",
-                  color: "var(--text-secondary)",
-                }}
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={checked}
+                onClick={() => onToggleCategory(cat.id)}
+                title={`${checked ? "Hide" : "Show"} ${cat.label} (${cat.examples})`}
+                className="inline-flex items-center gap-1.5 rounded-full py-1.5 pl-2.5 pr-2 text-xs font-medium"
               >
-                {count.toLocaleString()}
-              </span>
-            </button>
+                <span
+                  className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[5px] border transition"
+                  style={
+                    checked
+                      ? {
+                          backgroundColor: cat.color,
+                          borderColor: cat.color,
+                          color: "#ffffff",
+                        }
+                      : {
+                          backgroundColor: "transparent",
+                          borderColor: "var(--border-strong)",
+                        }
+                  }
+                  aria-hidden="true"
+                >
+                  {checked ? <Check className="h-3 w-3 stroke-[3]" /> : null}
+                </span>
+                <span className={checked ? "font-semibold" : "line-through decoration-1 opacity-80"}>
+                  {cat.shortLabel}
+                </span>
+                <span
+                  className="font-mono-code rounded-full px-1.5 py-0.5 text-[10px]"
+                  style={{
+                    backgroundColor: "var(--surface-subtle)",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  {count.toLocaleString()}
+                </span>
+              </button>
+
+              {!isSolo ? (
+                <button
+                  type="button"
+                  onClick={() => onSoloCategory(cat.id)}
+                  aria-label={`Show only ${cat.label}`}
+                  title={`Show only ${cat.label}`}
+                  className="mr-1.5 hidden rounded-full px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide opacity-0 transition hover:bg-black/10 group-focus-within:inline-flex group-focus-within:opacity-90 group-hover:inline-flex group-hover:opacity-80 dark:hover:bg-white/15 md:inline-flex"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  Only
+                </button>
+              ) : null}
+            </div>
           );
         })}
       </div>
+
+      {/* Clear Empty-Category Hint if user clicked Clear */}
+      {noneSelected ? (
+        <div className="glass-surface pointer-events-auto inline-flex w-fit items-center gap-2 rounded-xl px-3 py-1.5 text-xs">
+          <span style={{ color: "var(--text-secondary)" }}>
+            All categories unchecked — check any category above to show pins.
+          </span>
+          <button
+            type="button"
+            onClick={onSelectAllCategories}
+            className="font-semibold text-orange-600 underline underline-offset-2 hover:opacity-80 dark:text-orange-400"
+          >
+            Check All
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }

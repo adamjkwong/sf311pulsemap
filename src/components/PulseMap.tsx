@@ -643,40 +643,50 @@ export function PulseMap({
       {/* Desktop Hover Preview Tooltip */}
       {hoverTooltip ? (
         <div
-          className="glass-surface pointer-events-none fixed z-30 hidden max-w-xs rounded-xl px-3 py-2 text-xs md:block"
+          className="glass-surface pointer-events-none fixed z-30 hidden max-w-[19rem] rounded-xl p-2.5 text-xs md:flex md:items-start md:gap-2.5"
           style={{
-            left: Math.min(hoverTooltip.x + 14, window.innerWidth - 280),
-            top: Math.max(hoverTooltip.y - 78, 86),
+            left: Math.min(hoverTooltip.x + 14, window.innerWidth - 310),
+            top: Math.max(hoverTooltip.y - 84, 86),
           }}
         >
-          <div className="flex items-center gap-1.5 font-semibold">
-            <span
-              className="h-2 w-2 shrink-0 rounded-full"
-              style={{ backgroundColor: CATEGORY_BY_ID[hoverTooltip.incident.category].color }}
+          {/\.(jpe?g|png|webp|gif)(\?|#|$)/i.test(hoverTooltip.incident.mediaUrl) ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={hoverTooltip.incident.mediaUrl}
+              alt=""
+              className="h-12 w-12 shrink-0 rounded-lg object-cover"
             />
-            <span className="truncate">
-              {formatSubtype(hoverTooltip.incident.serviceSubtype) ||
-                hoverTooltip.incident.serviceName}
-            </span>
-          </div>
-          <div className="mt-0.5 truncate" style={{ color: "var(--text-secondary)" }}>
-            {hoverTooltip.incident.address || hoverTooltip.incident.neighborhood || "San Francisco"}
-          </div>
-          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]" style={{ color: "var(--text-secondary)" }}>
-            <span
-              className={
-                hoverTooltip.incident.status === "Open"
-                  ? "font-semibold text-amber-600 dark:text-amber-400"
-                  : "font-medium text-emerald-600 dark:text-emerald-400"
-              }
-            >
-              {hoverTooltip.incident.status}
-            </span>
-            <span>·</span>
-            <span>Posted {formatRelativeAge(hoverTooltip.incident.requestedEpochMs, nowMs)}</span>
-          </div>
-          <div className="mt-0.5 text-[10px]" style={{ color: "var(--text-secondary)" }}>
-            {formatCompactTimeDate(hoverTooltip.incident.requestedEpochMs)} PT
+          ) : null}
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 font-semibold">
+              <span
+                className="h-2 w-2 shrink-0 rounded-full"
+                style={{ backgroundColor: CATEGORY_BY_ID[hoverTooltip.incident.category].color }}
+              />
+              <span className="truncate">
+                {formatSubtype(hoverTooltip.incident.serviceSubtype) ||
+                  hoverTooltip.incident.serviceName}
+              </span>
+            </div>
+            <div className="mt-0.5 truncate" style={{ color: "var(--text-secondary)" }}>
+              {hoverTooltip.incident.address || hoverTooltip.incident.neighborhood || "San Francisco"}
+            </div>
+            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]" style={{ color: "var(--text-secondary)" }}>
+              <span
+                className={
+                  hoverTooltip.incident.status === "Open"
+                    ? "font-semibold text-amber-600 dark:text-amber-400"
+                    : "font-medium text-emerald-600 dark:text-emerald-400"
+                }
+              >
+                {hoverTooltip.incident.status}
+              </span>
+              <span>·</span>
+              <span>Posted {formatRelativeAge(hoverTooltip.incident.requestedEpochMs, nowMs)}</span>
+            </div>
+            <div className="mt-0.5 text-[10px]" style={{ color: "var(--text-secondary)" }}>
+              {formatCompactTimeDate(hoverTooltip.incident.requestedEpochMs)} PT
+            </div>
           </div>
         </div>
       ) : null}
